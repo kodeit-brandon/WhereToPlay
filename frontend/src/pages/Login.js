@@ -47,7 +47,7 @@ export default function Login() {
       footer={
         <>
           아직 회원이 아니신가요?{' '}
-          <Link to="/register" state={location.state} className="font-bold text-mint-600">
+          <Link to="/register" state={location.state} className="font-bold text-brand-600">
             회원가입
           </Link>
         </>

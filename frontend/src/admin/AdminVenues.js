@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Check, ExternalLink, Footprints, Globe } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { AdminPageHeader, VenueStatusBadge, formatAdminDate } from './AdminLayout';
 import { useAdmin } from './AdminContext';
 import KakaoMapPreview from '../components/KakaoMapPreview';
-import { sportEmoji } from '../components/VenueList';
 import { deleteAdminVenue, fetchAdminVenue, fetchAdminVenues, mapLinks, updateAdminVenue } from '../api/admin';
 import { errorMessage } from '../api/auth';
 import { useSports } from '../sports/sportsStore';
+import { SportIconTile } from '../components/SportIcon';
 
 const TABS = [
   ['pending', '승인 대기'],
@@ -16,14 +17,14 @@ const TABS = [
 ];
 
 const input =
-  'w-full px-3 py-2 rounded-lg border border-gray-200 text-sm outline-none focus:border-mint-500 focus:ring-2 focus:ring-mint-500/20';
+  'w-full px-3 py-2 rounded-lg border border-gray-200 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20';
 
 function EditForm({ venue, onCancel, onSaved }) {
   const activeSports = useSports(); // GET /api/sports
   // 현재 종목이 비활성화돼 목록에 없더라도 선택지에 남겨 둔다
   const sportOptions = activeSports.some((s) => s.name === venue.sport)
     ? activeSports
-    : [{ name: venue.sport, icon: sportEmoji(venue.sport), inactive: true }, ...activeSports];
+    : [{ name: venue.sport, inactive: true }, ...activeSports];
   const [f, setF] = useState({
     name: venue.name,
     sport: venue.sport,
@@ -72,7 +73,7 @@ function EditForm({ venue, onCancel, onSaved }) {
           <select name="sport" value={f.sport} onChange={set} className={input}>
             {sportOptions.map((s) => (
               <option key={s.name} value={s.name}>
-                {s.icon} {s.name}
+                {s.name}
                 {s.inactive ? ' (비활성)' : ''}
               </option>
             ))}
@@ -174,16 +175,17 @@ function DetailPanel({ id, onChanged, onDeleted }) {
             <VenueStatusBadge status={v.status} />
             <span className="text-xs text-gray-400">#{v.id}</span>
           </div>
-          <h2 className="mt-1.5 text-xl font-black truncate">
-            <span aria-hidden>{sportEmoji(v.sport)} </span>
-            {v.name}
+          <h2 className="mt-1.5 flex items-center gap-2 text-xl font-bold min-w-0">
+            <SportIconTile name={v.sport} className="w-8 h-8 rounded-lg" iconClassName="w-5 h-5" />
+            <span className="truncate">{v.name}</span>
           </h2>
           <p className="text-sm text-gray-500">{v.address}</p>
         </div>
         <div className="flex gap-2 shrink-0">
           {v.status !== 'approved' && (
-            <button type="button" disabled={busy} onClick={() => changeStatus('approved')} className="px-4 py-2 rounded-lg bg-mint-500 text-white text-sm font-bold hover:bg-mint-600 disabled:opacity-50">
-              ✓ 승인
+            <button type="button" disabled={busy} onClick={() => changeStatus('approved')} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-brand-500 text-white text-sm font-semibold hover:bg-brand-600 disabled:opacity-50">
+              <Check className="w-4 h-4" strokeWidth={2.6} aria-hidden="true" />
+              승인
             </button>
           )}
           {v.status !== 'rejected' && (
@@ -204,14 +206,17 @@ function DetailPanel({ id, onChanged, onDeleted }) {
         <div className="rounded-xl overflow-hidden border border-gray-100">
           <KakaoMapPreview lat={v.lat} lng={v.lng} className="h-72 w-full" />
           <div className="flex flex-wrap gap-2 p-3 bg-gray-50">
-            <a href={links.kakaoRoadview} target="_blank" rel="noopener noreferrer" className="px-3 py-1.5 rounded-lg bg-[#FEE500] text-gray-900 text-xs font-bold hover:brightness-95">
-              🚶 카카오 로드뷰 보기
+            <a href={links.kakaoRoadview} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FEE500] text-gray-900 text-xs font-bold hover:brightness-95">
+              <Footprints className="w-3.5 h-3.5" aria-hidden="true" />
+              카카오 로드뷰 보기
             </a>
-            <a href={links.googleStreetView} target="_blank" rel="noopener noreferrer" className="px-3 py-1.5 rounded-lg bg-white border border-gray-200 text-gray-800 text-xs font-bold hover:bg-gray-100">
-              🌐 구글 스트리트뷰 보기
+            <a href={links.googleStreetView} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-gray-200 text-gray-800 text-xs font-semibold hover:bg-gray-100">
+              <Globe className="w-3.5 h-3.5" aria-hidden="true" />
+              구글 스트리트뷰 보기
             </a>
-            <a href={links.kakaoMap} target="_blank" rel="noopener noreferrer" className="px-3 py-1.5 rounded-lg bg-white border border-gray-200 text-gray-800 text-xs font-bold hover:bg-gray-100">
-              🗺️ 카카오맵에서 열기
+            <a href={links.kakaoMap} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-gray-200 text-gray-800 text-xs font-semibold hover:bg-gray-100">
+              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+              카카오맵에서 열기
             </a>
             <span className="ml-auto self-center text-xs text-gray-400 font-mono">
               {v.lat.toFixed(6)}, {v.lng.toFixed(6)}
@@ -247,7 +252,7 @@ function DetailPanel({ id, onChanged, onDeleted }) {
         )}
 
         <div>
-          <h3 className="text-sm font-black text-gray-900">이 장소의 동호회 {v.clubs.length}개</h3>
+          <h3 className="text-sm font-bold text-gray-900">이 장소의 동호회 {v.clubs.length}개</h3>
           {v.clubs.length === 0 ? (
             <p className="mt-2 text-sm text-gray-400">아직 이 장소를 쓰는 동호회가 없어요.</p>
           ) : (
@@ -256,7 +261,7 @@ function DetailPanel({ id, onChanged, onDeleted }) {
                 <li key={c.id} className="flex items-center justify-between px-4 py-2.5 text-sm">
                   <span className="font-bold">{c.name}</span>
                   <span className="text-gray-500">
-                    방장 {c.owner_nickname} · 회원 {c.member_count}명
+                    회장 {c.owner_nickname} · 회원 {c.member_count}명
                   </span>
                 </li>
               ))}
@@ -377,7 +382,7 @@ export default function AdminVenues() {
           onChange={(e) => setQ(e.target.value)}
           placeholder="장소명·주소·제보자 검색"
           aria-label="장소 검색"
-          className="ml-auto w-72 px-4 py-2.5 rounded-xl bg-white shadow-card text-sm outline-none focus:ring-2 focus:ring-mint-500/40"
+          className="ml-auto w-72 px-4 py-2.5 rounded-xl bg-white shadow-card text-sm outline-none focus:ring-2 focus:ring-brand-500/40"
         />
       </div>
 
@@ -396,12 +401,10 @@ export default function AdminVenues() {
                 onClick={() => select(v.id)}
                 aria-current={selectedId === v.id ? 'true' : undefined}
                 className={`w-full text-left px-4 py-3.5 flex items-start gap-3 transition border-l-4 ${
-                  selectedId === v.id ? 'bg-mint-50 border-mint-500' : 'border-transparent hover:bg-gray-50'
+                  selectedId === v.id ? 'bg-brand-50 border-brand-500' : 'border-transparent hover:bg-gray-50'
                 }`}
               >
-                <span className="text-xl mt-0.5" aria-hidden>
-                  {sportEmoji(v.sport)}
-                </span>
+                <SportIconTile name={v.sport} className="w-8 h-8 rounded-lg mt-0.5" iconClassName="w-5 h-5" />
                 <span className="flex-1 min-w-0">
                   <span className="flex items-center gap-2">
                     <span className="font-bold truncate">{v.name}</span>

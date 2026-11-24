@@ -73,7 +73,7 @@ export default function Register() {
       footer={
         <>
           이미 계정이 있으신가요?{' '}
-          <Link to="/login" state={location.state} className="font-bold text-mint-600">
+          <Link to="/login" state={location.state} className="font-bold text-brand-600">
             로그인
           </Link>
         </>

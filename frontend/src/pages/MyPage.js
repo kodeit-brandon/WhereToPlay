@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { CalendarX2, ChevronDown, ChevronRight, KeyRound, MonitorCog } from 'lucide-react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import BottomNav from '../components/BottomNav';
 import MyScheduleCard from '../components/MyScheduleCard';
@@ -11,7 +12,7 @@ const BIO_MAX = 100;
 const PREVIEW_COUNT = 3;
 
 const field =
-  'w-full px-4 py-3 rounded-xl bg-gray-50 text-[15px] text-gray-900 placeholder-gray-300 border-2 border-transparent outline-none transition focus:border-mint-500 focus:bg-white';
+  'w-full px-4 py-3 min-h-[52px] rounded-xl bg-white text-[15px] text-gray-900 placeholder-gray-400 border border-gray-200 outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10';
 
 function formatDate(value) {
   if (!value) return '-';
@@ -76,7 +77,7 @@ function ProfileCard({ user, onSaved }) {
   };
 
   const avatar = (
-    <div className="w-16 h-16 shrink-0 rounded-full bg-mint-50 flex items-center justify-center overflow-hidden text-2xl font-black text-mint-600">
+    <div className="w-16 h-16 shrink-0 rounded-full bg-brand-50 flex items-center justify-center overflow-hidden text-2xl font-bold text-brand-600">
       {user?.profile_image ? (
         <img src={user.profile_image} alt="" className="w-full h-full object-cover" />
       ) : (
@@ -130,7 +131,7 @@ function ProfileCard({ user, onSaved }) {
             >
               취소
             </button>
-            <button type="submit" disabled={saving} className="flex-[2] h-11 rounded-xl bg-mint-500 text-white text-sm font-black disabled:opacity-50">
+            <button type="submit" disabled={saving} className="flex-[2] h-11 rounded-xl bg-brand-500 text-white text-sm font-semibold hover:bg-brand-600 disabled:opacity-50">
               {saving ? '저장 중…' : '저장하기'}
             </button>
           </div>
@@ -143,8 +144,8 @@ function ProfileCard({ user, onSaved }) {
     <section className="mx-4 mt-4 bg-white rounded-2xl shadow-card p-5 flex items-center gap-4">
       {avatar}
       <div className="flex-1 min-w-0">
-        <p className="text-lg font-black text-gray-900 truncate">
-          {user?.nickname || '회원'}님 <span aria-hidden>👋</span>
+        <p className="text-lg font-bold text-gray-900 truncate">
+          {user?.nickname || '회원'}님
         </p>
         <p className="text-sm text-gray-500 truncate">{user?.email}</p>
         <p className={`mt-1 text-xs truncate ${user?.bio ? 'text-gray-500' : 'text-gray-300'}`}>
@@ -154,7 +155,7 @@ function ProfileCard({ user, onSaved }) {
       <button
         type="button"
         onClick={startEdit}
-        className="shrink-0 self-start px-3 py-1.5 rounded-full border border-gray-200 text-xs font-bold text-gray-600 hover:bg-gray-50"
+        className="shrink-0 self-start inline-flex items-center gap-1 h-8 px-3 rounded-lg border border-gray-200 text-xs font-semibold text-gray-700 hover:bg-gray-50"
       >
         프로필 수정
       </button>
@@ -180,11 +181,11 @@ function UpcomingSchedules() {
   return (
     <section className="mx-4 mt-6" aria-labelledby="my-upcoming-title">
       <div className="flex items-center justify-between mb-3">
-        <h2 id="my-upcoming-title" className="text-[15px] font-black text-gray-900">
-          📅 다가오는 내 일정 {list && list.length > 0 && <span className="text-mint-600">{list.length}</span>}
+        <h2 id="my-upcoming-title" className="text-[15px] font-bold text-gray-900">
+          다가오는 내 일정 {list && list.length > 0 && <span className="text-brand-500">{list.length}</span>}
         </h2>
         {list && list.length > PREVIEW_COUNT && (
-          <Link to="/my/schedules" className="text-sm font-bold text-mint-600">
+          <Link to="/my/schedules" className="text-sm font-bold text-brand-600">
             전체 보기 ›
           </Link>
         )}
@@ -199,11 +200,9 @@ function UpcomingSchedules() {
       )}
       {list && list.length === 0 && (
         <div className="py-8 text-center bg-white rounded-2xl shadow-card">
-          <p className="text-3xl" aria-hidden>
-            🗓️
-          </p>
+<CalendarX2 className="mx-auto w-10 h-10 text-gray-300" strokeWidth={1.6} aria-hidden="true" />
           <p className="mt-2 text-sm text-gray-500">참석하기로 한 예정 일정이 없어요.</p>
-          <Link to="/my-clubs" className="mt-3 inline-block text-sm font-bold text-mint-600">
+          <Link to="/my-clubs" className="mt-3 inline-block text-sm font-bold text-brand-600">
             내 모임에서 일정 보기 ›
           </Link>
         </div>
@@ -256,10 +255,11 @@ function PasswordCard({ onSaved }) {
         aria-expanded={open}
         className="w-full flex items-center justify-between px-5 py-4 text-sm font-bold text-gray-700"
       >
-        <span>🔒 비밀번호 변경</span>
-        <span className="text-gray-400" aria-hidden>
-          {open ? '▲' : '▼'}
+        <span className="flex items-center gap-2">
+          <KeyRound className="w-4 h-4 text-gray-400" aria-hidden="true" />
+          비밀번호 변경
         </span>
+        <ChevronDown className={`w-4 h-4 text-gray-400 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
       </button>
       {open && (
         <form onSubmit={save} aria-label="비밀번호 변경" className="px-5 pb-5 space-y-3" noValidate>
@@ -274,7 +274,7 @@ function PasswordCard({ onSaved }) {
             </label>
           ))}
           <FieldError>{error}</FieldError>
-          <button type="submit" disabled={saving} className="w-full h-11 rounded-xl bg-gray-900 text-white text-sm font-black disabled:opacity-50">
+          <button type="submit" disabled={saving} className="w-full h-11 rounded-xl bg-brand-500 text-white text-sm font-semibold hover:bg-brand-600 disabled:opacity-50">
             {saving ? '변경 중…' : '비밀번호 변경'}
           </button>
         </form>
@@ -315,7 +315,7 @@ export default function MyPage() {
         <UpcomingSchedules />
 
         {/* 내 정보 */}
-        <h2 className="mx-4 mt-6 mb-3 text-[15px] font-black text-gray-900">내 정보</h2>
+        <h2 className="mx-4 mt-6 mb-3 text-[15px] font-bold text-gray-900">내 정보</h2>
         <section className="mx-4 bg-white rounded-2xl shadow-card px-5 divide-y divide-gray-100">
           <Row label="닉네임" value={user?.nickname} />
           <Row label="이메일" value={user?.email} />
@@ -328,18 +328,16 @@ export default function MyPage() {
         {isAdmin && (
           <Link
             to="/admin"
-            className="mx-4 mt-3 flex items-center gap-3 px-5 py-4 rounded-2xl bg-gray-900 text-white shadow-card active:scale-[0.99] transition"
+            className="mx-4 mt-3 flex items-center gap-3 px-5 py-4 rounded-2xl bg-navy text-white shadow-card hover:bg-gray-800 active:scale-[0.99] transition"
           >
-            <span className="text-2xl" aria-hidden>
-              🖥️
+            <span className="w-10 h-10 rounded-xl bg-brand-500 flex items-center justify-center" aria-hidden>
+              <MonitorCog className="w-5 h-5" />
             </span>
             <span className="flex-1">
-              <span className="block text-[15px] font-black">최고 관리자 페이지</span>
+              <span className="block text-[15px] font-bold">최고 관리자 페이지</span>
               <span className="block text-xs text-gray-400">PC에서 장소·동호회·회원을 관리해요</span>
             </span>
-            <span className="text-gray-500" aria-hidden>
-              ›
-            </span>
+            <ChevronRight className="w-5 h-5 text-gray-500" aria-hidden="true" />
           </Link>
         )}
 
@@ -347,7 +345,7 @@ export default function MyPage() {
           <button
             type="button"
             onClick={onLogout}
-            className="w-full h-12 rounded-2xl bg-white border border-gray-200 text-sm font-bold text-gray-600
+            className="w-full h-12 rounded-xl bg-white border border-gray-200 text-sm font-semibold text-gray-700 hover:bg-gray-50
                        shadow-card transition active:scale-[0.98] hover:bg-gray-100"
           >
             로그아웃

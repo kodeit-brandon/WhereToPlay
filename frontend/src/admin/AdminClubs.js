@@ -2,9 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { AdminPageHeader, VenueStatusBadge, formatAdminDate } from './AdminLayout';
 import { useAdmin } from './AdminContext';
 import { EmptyRow, SearchBox, Table } from './AdminTable';
-import { sportEmoji } from '../components/VenueList';
 import { deleteAdminClub, fetchAdminClubs } from '../api/admin';
 import { errorMessage } from '../api/auth';
+import { SportIconTile } from '../components/SportIcon';
 
 const RECRUIT = { recruiting: '모집중', closing_soon: '마감임박', closed: '모집마감' };
 const COLUMNS = [
@@ -14,7 +14,7 @@ const COLUMNS = [
   { label: '장소 상태' },
   { label: '회원', className: 'text-right' },
   { label: '가입 대기', className: 'text-right' },
-  { label: '방장' },
+  { label: '회장' },
   { label: '개설일' },
   { label: '', key: 'actions', className: 'w-20' },
 ];
@@ -87,7 +87,7 @@ export default function AdminClubs() {
               <option value="pending">승인 대기</option>
               <option value="rejected">반려됨</option>
             </select>
-            <SearchBox value={q} onChange={setQ} placeholder="동호회명·장소·방장 검색" label="동호회 검색" />
+            <SearchBox value={q} onChange={setQ} placeholder="동호회명·장소·회장 검색" label="동호회 검색" />
           </div>
         }
       />
@@ -102,8 +102,8 @@ export default function AdminClubs() {
             <tr key={c.id} className="hover:bg-gray-50">
               <td className="px-4 py-3 text-gray-400">{c.id}</td>
               <td className="px-4 py-3">
-                <p className="font-bold">
-                  <span aria-hidden>{sportEmoji(c.venue.sport)} </span>
+                <p className="flex items-center gap-2 font-bold">
+                  <SportIconTile name={c.venue.sport} className="w-6 h-6 rounded-md" iconClassName="w-4 h-4" strokeWidth={2} />
                   {c.name}
                 </p>
                 <p className="text-xs text-gray-400">

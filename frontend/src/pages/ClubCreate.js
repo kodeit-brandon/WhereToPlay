@@ -1,21 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Check, List, MapPin, MapPinPlus, Sparkles } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
 import LocationPicker from '../components/LocationPicker';
 import { FormError, SubmitButton, TextField } from '../components/AuthLayout';
-import { sportEmoji } from '../components/VenueList';
 import { PinIcon } from '../components/Icons';
 import { createClub } from '../api/clubs';
 import { fetchVenues } from '../api/schedules';
 import { errorMessage } from '../api/auth';
 import { useAuth } from '../auth/AuthContext';
 import { useSports } from '../sports/sportsStore';
+import SportIcon, { SportIconTile, sportTone } from '../components/SportIcon';
 
 const NAME_MAX = 30;
 const INTRO_MAX = 60;
 
 const fieldBox =
-  'w-full px-4 py-3.5 rounded-2xl bg-white text-[15px] text-gray-900 placeholder-gray-300 border-2 border-transparent outline-none transition shadow-card focus:border-mint-500';
+  'w-full px-4 py-3 min-h-[52px] rounded-xl bg-white text-[15px] text-gray-900 placeholder-gray-400 border border-gray-200 outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10';
 
 // 서버(POST /api/clubs) 검증 규칙과 동일
 function validate(f, mode) {
@@ -40,8 +41,8 @@ function validate(f, mode) {
 
 function SectionTitle({ step, children, optional }) {
   return (
-    <h2 className="flex items-center gap-2 text-[15px] font-black text-gray-900">
-      <span className="w-6 h-6 rounded-full bg-mint-500 text-white text-xs flex items-center justify-center">{step}</span>
+    <h2 className="flex items-center gap-2 text-[15px] font-bold text-gray-900">
+      <span className="w-6 h-6 rounded-lg bg-brand-500 text-white text-xs font-semibold flex items-center justify-center">{step}</span>
       {children}
       {optional && <span className="text-xs font-medium text-gray-400">(선택)</span>}
     </h2>
@@ -63,10 +64,11 @@ function VenueListPicker({ venues, selectedId, onSelect }) {
             type="button"
             onClick={() => setSport(s)}
             aria-pressed={sport === s}
-            className={`shrink-0 px-3.5 py-1.5 rounded-full text-sm font-bold border transition
-              ${sport === s ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200'}`}
+            className={`shrink-0 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-[13px] font-semibold border transition-colors
+              ${sport === s ? 'bg-brand-500 text-white border-brand-500' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'}`}
           >
-            {s === '전체' ? s : `${sportEmoji(s)} ${s}`}
+            {s !== '전체' && <SportIcon name={s} className={`w-4 h-4 ${sport === s ? '' : sportTone(s).fg}`} strokeWidth={2} />}
+            {s}
           </button>
         ))}
       </div>
@@ -82,11 +84,9 @@ function VenueListPicker({ venues, selectedId, onSelect }) {
                 aria-checked={checked}
                 onClick={() => onSelect(v.id)}
                 className={`w-full text-left flex items-center gap-3 p-3 rounded-2xl bg-white shadow-card border-2 transition
-                  ${checked ? 'border-mint-500' : 'border-transparent'}`}
+                  ${checked ? 'border-brand-500' : 'border-transparent'}`}
               >
-                <span className="w-12 h-12 shrink-0 rounded-xl bg-mint-50 flex items-center justify-center text-2xl" aria-hidden>
-                  {sportEmoji(v.sport)}
-                </span>
+                <SportIconTile name={v.sport} className="w-12 h-12 rounded-xl" iconClassName="w-6 h-6" />
                 <span className="flex-1 min-w-0">
                   <span className="block font-bold text-gray-900 truncate">{v.name}</span>
                   <span className="flex items-center gap-1 text-xs text-gray-500 truncate">
@@ -95,11 +95,11 @@ function VenueListPicker({ venues, selectedId, onSelect }) {
                   </span>
                 </span>
                 <span
-                  className={`w-6 h-6 shrink-0 rounded-full flex items-center justify-center text-xs font-black
-                    ${checked ? 'bg-mint-500 text-white' : 'border-2 border-gray-200'}`}
+                  className={`w-6 h-6 shrink-0 rounded-full flex items-center justify-center text-xs font-bold
+                    ${checked ? 'bg-brand-500 text-white' : 'border-2 border-gray-200'}`}
                   aria-hidden
                 >
-                  {checked ? '✓' : ''}
+                  {checked && <Check className="w-3.5 h-3.5" strokeWidth={3} />}
                 </span>
               </button>
             </li>
@@ -117,8 +117,8 @@ function NewVenueForm({ form, onChange, onLocation, onAddress, onPlaceSelect }) 
     <div className="mt-3 bg-white rounded-2xl shadow-card overflow-hidden">
       <LocationPicker searchable onChange={onLocation} onAddress={onAddress} onPlaceSelect={onPlaceSelect} className="h-64" />
       <div className="p-4 space-y-4">
-        <div className="flex items-start gap-2 p-3 rounded-xl bg-mint-50 text-[13px] text-mint-700">
-          <span aria-hidden>📍</span>
+        <div className="flex items-start gap-2 p-3 rounded-xl bg-brand-50 text-[13px] text-brand-600">
+          <MapPin className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
           <p data-testid="picked-coords">
             {form.lat != null ? `위도 ${form.lat.toFixed(5)} · 경도 ${form.lng.toFixed(5)}` : '지도에서 위치를 선택해 주세요'}
           </p>
@@ -157,7 +157,7 @@ function NewVenueForm({ form, onChange, onLocation, onAddress, onPlaceSelect }) 
             </option>
             {sports.map((s) => (
               <option key={s.name} value={s.name} className="text-gray-900">
-                {s.icon} {s.name}
+                {s.name}
               </option>
             ))}
           </select>
@@ -295,13 +295,15 @@ export default function ClubCreate() {
 
         <form onSubmit={onSubmit} noValidate className="pb-28">
           <div className="px-5 pt-6 pb-2">
-            <p className="text-4xl" aria-hidden>🎉</p>
-            <h1 className="mt-3 text-2xl font-black text-gray-900 leading-snug">
+            <span className="inline-flex w-12 h-12 rounded-2xl bg-brand-50 items-center justify-center" aria-hidden>
+              <Sparkles className="w-6 h-6 text-brand-500" />
+            </span>
+            <h1 className="mt-3 text-2xl font-bold text-gray-900 leading-snug">
               우리 동네 운동 모임,
               <br />
               직접 만들어 볼까요?
             </h1>
-            <p className="mt-2 text-sm text-gray-500">개설하면 내가 방장이 되어 회원과 일정을 관리할 수 있어요.</p>
+            <p className="mt-2 text-sm text-gray-500">개설하면 내가 회장이 되어 회원과 일정을 관리할 수 있어요.</p>
           </div>
 
           {/* 1. 장소 */}
@@ -309,19 +311,20 @@ export default function ClubCreate() {
             <SectionTitle step={1}>주 활동 장소</SectionTitle>
 
             {/* 목록 / 직접 등록 탭 */}
-            <div className="mt-3 grid grid-cols-2 p-1 rounded-2xl bg-gray-200/70 text-sm font-bold" role="tablist" aria-label="장소 선택 방식">
+            <div className="mt-3 grid grid-cols-2 p-1 rounded-xl bg-gray-100 text-sm font-semibold" role="tablist" aria-label="장소 선택 방식">
               {[
-                ['list', '목록에서 고르기'],
-                ['new', '📍 직접 등록하기'],
-              ].map(([key, label]) => (
+                ['list', '목록에서 고르기', List],
+                ['new', '직접 등록하기', MapPinPlus],
+              ].map(([key, label, TabIcon]) => (
                 <button
                   key={key}
                   type="button"
                   role="tab"
                   aria-selected={venueMode === key}
                   onClick={() => setVenueMode(key)}
-                  className={`py-2 rounded-xl transition ${venueMode === key ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500'}`}
+                  className={`flex items-center justify-center gap-1.5 h-10 rounded-lg transition ${venueMode === key ? 'bg-white text-brand-600 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}
                 >
+                  <TabIcon className="w-4 h-4" aria-hidden="true" />
                   {label}
                 </button>
               ))}
@@ -337,9 +340,9 @@ export default function ClubCreate() {
                 <button
                   type="button"
                   onClick={() => setVenueMode('new')}
-                  className="mt-3 w-full py-3.5 rounded-2xl border-2 border-dashed border-gray-300 text-sm font-bold text-gray-500 hover:border-mint-500 hover:text-mint-600 transition"
+                  className="mt-3 w-full py-3.5 rounded-2xl border-2 border-dashed border-gray-300 text-sm font-bold text-gray-500 hover:border-brand-500 hover:text-brand-600 transition"
                 >
-                  찾는 장소가 없나요? <span className="text-mint-600">직접 등록하기 ›</span>
+                  찾는 장소가 없나요? <span className="text-brand-600">직접 등록하기 ›</span>
                 </button>
               </>
             ) : (

@@ -17,7 +17,7 @@ function BallBuddy() {
       </g>
       <circle cx="70" cy="74" r="46" fill="none" stroke="#e5e7eb" strokeWidth="2" />
       {/* 헤어밴드 */}
-      <path d="M30 56 Q70 22 110 56" stroke="#2ac1bc" strokeWidth="9" fill="none" strokeLinecap="round" />
+      <path d="M30 56 Q70 22 110 56" stroke="#2563EB" strokeWidth="9" fill="none" strokeLinecap="round" />
       {/* 눈 */}
       <ellipse cx="55" cy="72" rx="5" ry="6.5" fill="#1f2937" />
       <ellipse cx="85" cy="72" rx="5" ry="6.5" fill="#1f2937" />
@@ -41,7 +41,7 @@ function BallBuddy() {
 export default function EventBanner() {
   return (
     <section className="px-4 pt-2">
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-red-500 to-rose-500 px-5 py-5 h-36 shadow-card">
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-brand-500 to-indigo-500 px-5 py-5 h-36 shadow-card">
         {/* 배경 장식 */}
         <div className="absolute -right-6 -bottom-10 w-40 h-40 rounded-full bg-white/10" />
         <div className="absolute right-24 -top-8 w-20 h-20 rounded-full bg-white/10" />
@@ -50,7 +50,7 @@ export default function EventBanner() {
           <span className="inline-block text-[11px] font-bold bg-white/25 rounded-full px-2 py-0.5">
             EVENT
           </span>
-          <p className="mt-2 text-lg font-black leading-snug">
+          <p className="mt-2 text-lg font-bold leading-snug">
             장비 챙겨서 운동장으로!
           </p>
           <p className="text-sm font-medium text-white/90">

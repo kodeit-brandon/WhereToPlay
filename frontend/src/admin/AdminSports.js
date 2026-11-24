@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
+import { Plus } from 'lucide-react';
 import { AdminPageHeader } from './AdminLayout';
 import { EmptyRow, Table } from './AdminTable';
 import { createAdminSport, deleteAdminSport, fetchAdminSports, updateAdminSport } from '../api/admin';
 import { errorMessage } from '../api/auth';
 import { refreshSports } from '../sports/sportsStore';
+import { SportIconTile } from '../components/SportIcon';
 
 const EMOJI_PICKS = ['⚽', '🏀', '🏐', '⚾', '🎾', '🏸', '🏓', '🏃', '🧗', '🏊', '🚴', '⛳', '🥊', '🎳', '🛹', '🏒', '🥏', '🏋️', '🧘', '🎲'];
 const COLUMNS = [
@@ -15,7 +17,7 @@ const COLUMNS = [
   { label: '', key: 'actions', className: 'w-40' },
 ];
 const input =
-  'px-3 py-2 rounded-lg border border-gray-200 text-sm outline-none focus:border-mint-500 focus:ring-2 focus:ring-mint-500/20';
+  'px-3 py-2 rounded-lg border border-gray-200 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20';
 const byOrder = (a, b) => a.sort_order - b.sort_order || a.id - b.id;
 
 function Toggle({ checked, disabled, onChange, label }) {
@@ -27,7 +29,7 @@ function Toggle({ checked, disabled, onChange, label }) {
       aria-label={label}
       disabled={disabled}
       onClick={onChange}
-      className={`relative inline-flex h-6 w-11 items-center rounded-full transition disabled:opacity-40 ${checked ? 'bg-mint-500' : 'bg-gray-300'}`}
+      className={`relative inline-flex h-6 w-11 items-center rounded-full transition disabled:opacity-40 ${checked ? 'bg-brand-500' : 'bg-gray-300'}`}
     >
       <span className={`inline-block h-5 w-5 rounded-full bg-white shadow transition ${checked ? 'translate-x-5' : 'translate-x-0.5'}`} />
     </button>
@@ -65,7 +67,9 @@ function AddSportForm({ onAdded }) {
 
   return (
     <form onSubmit={submit} aria-label="새 종목 추가" className="mb-6 p-5 bg-white rounded-2xl shadow-card">
-      <h2 className="text-sm font-black text-gray-900">＋ 새 종목 추가</h2>
+      <h2 className="flex items-center gap-1.5 text-sm font-bold text-gray-900">
+        <Plus className="w-4 h-4 text-brand-500" aria-hidden="true" />새 종목 추가
+      </h2>
       <div className="mt-3 flex flex-wrap items-end gap-3">
         <label className="block">
           <span className="block mb-1 text-xs font-bold text-gray-500">아이콘</span>
@@ -79,10 +83,14 @@ function AddSportForm({ onAdded }) {
           <span className="block mb-1 text-xs font-bold text-gray-500">노출 순서</span>
           <input name="sort_order" value={f.sort_order} onChange={set} inputMode="numeric" placeholder="비우면 맨 뒤" className={`${input} w-32`} />
         </label>
-        <button type="submit" disabled={saving} className="h-[38px] px-5 rounded-lg bg-gray-900 text-white text-sm font-bold disabled:opacity-50">
+        <button type="submit" disabled={saving} className="h-[38px] px-5 rounded-lg bg-brand-500 text-white text-sm font-semibold hover:bg-brand-600 disabled:opacity-50">
           {saving ? '추가 중…' : '추가'}
         </button>
       </div>
+      <p className="mt-3 text-xs text-gray-500">
+        앱 화면에는 종목명에 맞춘 라인 아이콘이 표시돼요. 전용 아이콘이 없는 새 종목은 기본 아이콘(활동 그래프)으로 보이고,
+        이모지는 DB 예비 데이터로만 저장됩니다.
+      </p>
       <div className="mt-3 flex flex-wrap gap-1" aria-label="아이콘 빠른 선택">
         {EMOJI_PICKS.map((em) => (
           <button
@@ -90,7 +98,7 @@ function AddSportForm({ onAdded }) {
             type="button"
             onClick={() => setF((x) => ({ ...x, icon: em }))}
             aria-label={`아이콘 ${em} 선택`}
-            className={`w-9 h-9 rounded-lg text-lg hover:bg-gray-100 ${f.icon === em ? 'bg-mint-50 ring-2 ring-mint-500' : ''}`}
+            className={`w-9 h-9 rounded-lg text-lg hover:bg-gray-100 ${f.icon === em ? 'bg-brand-50 ring-2 ring-brand-500' : ''}`}
           >
             {em}
           </button>
@@ -133,7 +141,7 @@ function SportRow({ sport, busy, onSave, onToggle, onDelete }) {
         {editing ? (
           <input name="icon" value={f.icon} onChange={set} maxLength={8} aria-label="아이콘" className={`${input} w-16 text-center text-lg`} />
         ) : (
-          <span aria-hidden>{sport.icon}</span>
+          <SportIconTile name={sport.name} className="w-10 h-10 rounded-xl" iconClassName="w-5 h-5" />
         )}
       </td>
       <td className="px-4 py-3">

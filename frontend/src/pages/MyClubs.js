@@ -1,20 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Plus, Settings, Users } from 'lucide-react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import BottomNav from '../components/BottomNav';
 import PageHeader from '../components/PageHeader';
-import { sportEmoji } from '../components/VenueList';
 import { ChevronRightIcon } from '../components/Icons';
 import { VenuePendingBadge } from '../components/VenuePendingNotice';
 import { fetchMyClubs } from '../api/clubs';
 import { errorMessage } from '../api/auth';
 import { useAuth } from '../auth/AuthContext';
-
-const ROLE_BADGE = {
-  owner: 'bg-amber-100 text-amber-700',
-  manager: 'bg-violet-100 text-violet-700',
-  treasurer: 'bg-sky-100 text-sky-700',
-  member: 'bg-gray-100 text-gray-600',
-};
+import { roleBadgeClass } from '../utils/clubRoles';
+import { SportIconTile } from '../components/SportIcon';
 
 function ClubRow({ club }) {
   // 승인된 동호회는 일정 화면(상세), 승인 대기 중이면 동호회가 있는 장소 화면으로
@@ -22,22 +17,20 @@ function ClubRow({ club }) {
   return (
     <li className="flex items-center bg-white rounded-2xl shadow-card overflow-hidden">
       <Link to={to} className="flex-1 min-w-0 flex items-center gap-3 p-4 active:bg-gray-50 transition">
-        <div className="w-14 h-14 shrink-0 rounded-xl bg-mint-50 flex items-center justify-center text-3xl">
-          <span aria-hidden>{sportEmoji(club.venue.sport)}</span>
-        </div>
+        <SportIconTile name={club.venue.sport} className="w-14 h-14 rounded-xl" iconClassName="w-7 h-7" />
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5 flex-wrap">
-            <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${ROLE_BADGE[club.my_role] || ROLE_BADGE.member}`}>
+            <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-md ${roleBadgeClass(club.my_role, club.my_custom_role?.name)}`}>
               {club.my_role_label}
             </span>
             <VenuePendingBadge status={club.venue.status} />
             {club.my_status === 'pending' && (
-              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-orange-50 text-orange-600">
+              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-orange-50 text-orange-600">
                 승인 대기중
               </span>
             )}
           </div>
-          <p className="mt-1 font-black text-gray-900 truncate">{club.name}</p>
+          <p className="mt-1 font-bold text-gray-900 truncate">{club.name}</p>
           <p className="text-xs text-gray-500 truncate">
             {club.venue.name} · 회원 {club.member_count}
             {club.max_members ? `/${club.max_members}` : ''}명
@@ -46,15 +39,15 @@ function ClubRow({ club }) {
         {!club.can_manage && <ChevronRightIcon className="w-4 h-4 text-gray-400 shrink-0" />}
       </Link>
 
-      {/* 방장·운영진: 회원 관리 바로가기 (가입 대기 인원 표시) */}
+      {/* 회장·운영진: 관리 바로가기 (회원 관리 권한이 있으면 가입 대기 인원 표시) */}
       {club.can_manage && (
         <Link
           to={`/clubs/${club.id}/manage`}
           aria-label={`${club.name} 회원 관리${club.pending_count ? `, 가입 대기 ${club.pending_count}명` : ''}`}
-          className="relative self-stretch shrink-0 w-[72px] flex flex-col items-center justify-center gap-0.5
-                     border-l border-gray-100 text-mint-600 text-xs font-bold active:bg-gray-50"
+          className="relative self-stretch shrink-0 w-[72px] flex flex-col items-center justify-center gap-1
+                     border-l border-gray-100 text-brand-500 text-xs font-semibold hover:bg-brand-50 active:bg-brand-50"
         >
-          <span className="text-lg" aria-hidden>⚙️</span>
+          <Settings className="w-5 h-5" aria-hidden="true" />
           관리
           {club.pending_count > 0 && (
             <span className="absolute top-3 right-3 min-w-[20px] h-5 px-1 rounded-full bg-red-500 text-white text-[11px] font-bold flex items-center justify-center">
@@ -71,8 +64,8 @@ function Section({ title, clubs }) {
   if (clubs.length === 0) return null;
   return (
     <section className="px-4 mt-5">
-      <h2 className="mb-3 text-[15px] font-black text-gray-900">
-        {title} <span className="text-mint-600">{clubs.length}</span>
+      <h2 className="mb-3 text-[15px] font-bold text-gray-900">
+        {title} <span className="text-brand-600">{clubs.length}</span>
       </h2>
       <ul className="space-y-3">
         {clubs.map((c) => (
@@ -85,8 +78,22 @@ function Section({ title, clubs }) {
 
 export default function MyClubs() {
   const { logout } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
   const [clubs, setClubs] = useState(null);
   const [error, setError] = useState('');
+  // 동호회 폐쇄 등 다른 화면에서 넘어온 안내 메시지 (한 번만 보여주고 history state 에서 지운다)
+  const [toast, setToast] = useState(location.state?.toast || '');
+
+  useEffect(() => {
+    if (location.state?.toast) navigate(location.pathname, { replace: true, state: null });
+  }, [location.state, location.pathname, navigate]);
+
+  useEffect(() => {
+    if (!toast) return undefined;
+    const t = setTimeout(() => setToast(''), 2200);
+    return () => clearTimeout(t);
+  }, [toast]);
 
   useEffect(() => {
     let cancelled = false;
@@ -123,13 +130,13 @@ export default function MyClubs() {
 
         {clubs && clubs.length === 0 && (
           <div className="mx-4 mt-10 py-12 text-center bg-white rounded-2xl shadow-card">
-            <p className="text-4xl">🏃</p>
+            <Users className="mx-auto w-10 h-10 text-gray-300" strokeWidth={1.6} aria-hidden="true" />
             <p className="mt-3 text-sm text-gray-600">아직 가입한 동호회가 없어요.</p>
             <div className="mt-5 flex justify-center gap-2">
-              <Link to="/" className="px-5 py-2 rounded-full bg-gray-100 text-gray-600 text-sm font-bold">
+              <Link to="/" className="inline-flex items-center h-11 px-5 rounded-xl bg-gray-100 text-gray-700 text-sm font-semibold hover:bg-gray-200">
                 동호회 둘러보기
               </Link>
-              <Link to="/clubs/new" className="px-5 py-2 rounded-full bg-mint-500 text-white text-sm font-bold">
+              <Link to="/clubs/new" className="inline-flex items-center h-11 px-5 rounded-xl bg-brand-500 text-white text-sm font-semibold hover:bg-brand-600">
                 직접 만들기
               </Link>
             </div>
@@ -148,11 +155,22 @@ export default function MyClubs() {
         <Link
           to="/clubs/new"
           className="fixed z-30 bottom-20 right-[max(1rem,calc(50vw-224px))] flex items-center gap-1.5 pl-4 pr-5 h-12
-                     rounded-full bg-mint-500 text-white text-sm font-black shadow-lg shadow-mint-500/30
-                     transition active:scale-95 hover:bg-mint-600"
+                     rounded-2xl bg-brand-500 text-white text-sm font-semibold shadow-float
+                     transition active:scale-95 hover:bg-brand-600"
         >
-          새 동호회 만들기 <span aria-hidden>➕</span>
+          <Plus className="w-4 h-4" strokeWidth={2.5} aria-hidden="true" />
+          새 동호회 만들기
         </Link>
+
+        {toast && (
+          <div
+            role="status"
+            className="fixed bottom-36 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-[448px]
+                       px-4 py-3 rounded-xl bg-gray-900/90 text-white text-sm text-center shadow-lg"
+          >
+            {toast}
+          </div>
+        )}
 
         <BottomNav active="meetups" />
       </div>

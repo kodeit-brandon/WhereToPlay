@@ -1,13 +1,15 @@
+import { Search } from 'lucide-react';
+
 /** 관리자 표 공통 스타일 */
 export function Table({ columns, children, label }) {
   return (
     <div className="bg-white rounded-2xl shadow-card overflow-hidden">
       <div className="overflow-x-auto">
         <table className="w-full text-sm" aria-label={label}>
-          <thead className="bg-gray-50 text-xs text-gray-500 text-left">
+          <thead className="bg-gray-50 border-b border-gray-200 text-xs text-gray-500 text-left">
             <tr>
               {columns.map((c) => (
-                <th key={c.key || c.label} scope="col" className={`px-4 py-3 font-bold whitespace-nowrap ${c.className || ''}`}>
+                <th key={c.key || c.label} scope="col" className={`px-4 py-3 font-semibold whitespace-nowrap ${c.className || ''}`}>
                   {c.label}
                 </th>
               ))}
@@ -32,13 +34,16 @@ export function EmptyRow({ colSpan, children }) {
 
 export function SearchBox({ value, onChange, placeholder, label }) {
   return (
-    <input
-      type="search"
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      placeholder={placeholder}
-      aria-label={label}
-      className="w-80 px-4 py-2.5 rounded-xl bg-white shadow-card text-sm outline-none focus:ring-2 focus:ring-mint-500/40"
-    />
+    <label className="relative block w-80">
+      <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" aria-hidden="true" />
+      <input
+        type="search"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        aria-label={label}
+        className="w-full h-10 pl-10 pr-4 rounded-xl bg-white border border-gray-200 text-sm outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10"
+      />
+    </label>
   );
 }

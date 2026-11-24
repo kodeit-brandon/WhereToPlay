@@ -26,7 +26,7 @@ function Toggle({ checked, disabled, onChange, label, title }) {
       disabled={disabled}
       onClick={onChange}
       className={`relative inline-flex h-6 w-11 items-center rounded-full transition disabled:opacity-40 disabled:cursor-not-allowed
-        ${checked ? 'bg-mint-500' : 'bg-gray-300'}`}
+        ${checked ? 'bg-brand-500' : 'bg-gray-300'}`}
     >
       <span className={`inline-block h-5 w-5 rounded-full bg-white shadow transition ${checked ? 'translate-x-5' : 'translate-x-0.5'}`} />
     </button>
@@ -87,7 +87,7 @@ export default function AdminUsers() {
         actions={
           <div className="flex items-center gap-3">
             <label className="flex items-center gap-2 text-sm font-bold text-gray-600">
-              <input type="checkbox" checked={onlyAdmins} onChange={(e) => setOnlyAdmins(e.target.checked)} className="accent-mint-500" />
+              <input type="checkbox" checked={onlyAdmins} onChange={(e) => setOnlyAdmins(e.target.checked)} className="accent-brand-500" />
               관리자만
             </label>
             <SearchBox value={q} onChange={setQ} placeholder="닉네임·이메일 검색" label="회원 검색" />
@@ -108,7 +108,7 @@ export default function AdminUsers() {
                 <td className="px-4 py-3 text-gray-400">{u.id}</td>
                 <td className="px-4 py-3 font-bold">
                   {u.nickname}
-                  {isMe && <span className="ml-1.5 text-xs font-bold text-mint-600">(나)</span>}
+                  {isMe && <span className="ml-1.5 text-xs font-bold text-brand-600">(나)</span>}
                   {u.is_admin && <span className="ml-1.5 text-xs font-bold px-1.5 py-0.5 rounded bg-gray-900 text-white">ADMIN</span>}
                 </td>
                 <td className="px-4 py-3 text-gray-600">{u.email}</td>

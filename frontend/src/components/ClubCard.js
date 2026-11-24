@@ -1,27 +1,29 @@
-import { sportEmoji } from './VenueList';
+import { AlarmClock, Check, Clock, Flame, Lock, Trophy, UserPlus, Users, Wallet } from 'lucide-react';
+import Badge from './Badge';
+import { SportIconTile } from './SportIcon';
 
-/** 모집 상태 → 뱃지 문구/색상 */
+/** 모집 상태 → 뱃지 문구/아이콘/색상 */
 export function recruitBadge(club) {
   if (club.recruit_status === 'closed') {
-    return { text: '🔒 마감', className: 'bg-gray-100 text-gray-500' };
+    return { text: '모집 마감', icon: Lock, className: 'bg-gray-100 text-gray-500' };
   }
   if (club.recruit_status === 'closing_soon') {
-    return { text: '⏰ 마감임박', className: 'bg-orange-50 text-orange-600' };
+    return { text: '마감임박', icon: AlarmClock, className: 'bg-orange-50 text-orange-600' };
   }
   if (club.is_new) {
-    return { text: '🔥 신규 모집중', className: 'bg-red-50 text-red-500' };
+    return { text: '신규 모집중', icon: Flame, className: 'bg-red-50 text-red-500' };
   }
-  return { text: '🙋 모집중', className: 'bg-mint-50 text-mint-700' };
+  return { text: '모집중', icon: UserPlus, className: 'bg-brand-50 text-brand-600' };
 }
 
 const won = (n) => (n > 0 ? `월 ${n.toLocaleString()}원` : '회비 없음');
 
-function InfoRow({ icon, label, value }) {
+function InfoRow({ icon: Icon, label, value }) {
   return (
-    <div className="flex items-center gap-1.5 text-[13px]">
-      <span className="w-4 text-center" aria-hidden>{icon}</span>
-      <span className="text-gray-400 w-14 shrink-0">{label}</span>
-      <span className="text-gray-700 font-medium truncate">{value || '-'}</span>
+    <div className="flex items-center gap-2 text-[13px]">
+      <Icon className="w-4 h-4 shrink-0 text-gray-400" aria-hidden="true" />
+      <span className="text-gray-500 w-14 shrink-0">{label}</span>
+      <span className="text-gray-900 font-medium truncate">{value || '-'}</span>
     </div>
   );
 }
@@ -37,9 +39,9 @@ function joinButton(club, joining) {
 }
 
 const BUTTON_STYLE = {
-  primary: 'bg-mint-500 text-white shadow-sm hover:bg-mint-600',
-  outline: 'border border-gray-300 text-gray-600 bg-white',
-  done: 'bg-mint-50 text-mint-700 cursor-default',
+  primary: 'bg-brand-500 text-white hover:bg-brand-600',
+  outline: 'border border-gray-200 text-gray-700 bg-white hover:bg-gray-50',
+  done: 'bg-brand-50 text-brand-600 cursor-default',
 };
 
 export default function ClubCard({ club, sport, joining = false, highlight = false, onJoin, onContact }) {
@@ -55,54 +57,50 @@ export default function ClubCard({ club, sport, joining = false, highlight = fal
     <li
       id={`club-${club.id}`}
       aria-current={highlight ? 'true' : undefined}
-      className={`bg-white rounded-2xl shadow-card p-4 scroll-mt-32 ${closed ? 'opacity-70' : ''} ${highlight ? 'ring-2 ring-mint-500' : ''}`}
+      className={`bg-white rounded-2xl shadow-card p-4 scroll-mt-32 ${closed ? 'opacity-70' : ''} ${highlight ? 'ring-2 ring-brand-500' : ''}`}
     >
       <div className="flex gap-3">
         {/* 왼쪽: 메뉴 정보 */}
         <div className="flex-1 min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${badge.className}`}>
+            <Badge icon={badge.icon} className={badge.className}>
               {badge.text}
-            </span>
-            {!club.is_public && (
-              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-500">
-                비공개
-              </span>
-            )}
+            </Badge>
+            {!club.is_public && <Badge className="bg-gray-100 text-gray-500">비공개</Badge>}
           </div>
-          <h3 className="mt-1.5 text-base font-black text-gray-900 truncate">{club.name}</h3>
+          <h3 className="mt-1.5 text-base font-bold text-gray-900 truncate">{club.name}</h3>
           {club.description && (
             <p className="mt-0.5 text-[13px] text-gray-500 line-clamp-2">{club.description}</p>
           )}
         </div>
 
         {/* 오른쪽: 메뉴 사진 자리 */}
-        <div className="w-20 h-20 shrink-0 rounded-xl bg-mint-50 overflow-hidden flex items-center justify-center text-4xl">
-          {club.cover_image ? (
+        {club.cover_image ? (
+          <div className="w-20 h-20 shrink-0 rounded-xl overflow-hidden">
             <img src={club.cover_image} alt={club.name} className="w-full h-full object-cover" />
-          ) : (
-            <span aria-hidden>{sportEmoji(sport)}</span>
-          )}
-        </div>
+          </div>
+        ) : (
+          <SportIconTile name={sport} className="w-20 h-20 rounded-xl" iconClassName="w-9 h-9" strokeWidth={1.6} />
+        )}
       </div>
 
       <div className="mt-3 p-3 rounded-xl bg-gray-50 space-y-1.5">
-        <InfoRow icon="👥" label="회원 수" value={memberText} />
-        <InfoRow icon="🏅" label="실력" value={club.skill_level} />
-        <InfoRow icon="🕒" label="활동 시간" value={club.activity_time} />
-        <InfoRow icon="💰" label="회비" value={won(club.monthly_fee)} />
+        <InfoRow icon={Users} label="회원 수" value={memberText} />
+        <InfoRow icon={Trophy} label="실력" value={club.skill_level} />
+        <InfoRow icon={Clock} label="활동 시간" value={club.activity_time} />
+        <InfoRow icon={Wallet} label="회비" value={won(club.monthly_fee)} />
       </div>
 
       <div className="mt-3 flex items-center justify-between">
-        <span className="text-xs text-gray-400">방장 {club.owner?.nickname}</span>
+        <span className="text-xs text-gray-400">회장 {club.owner?.nickname}</span>
         <button
           type="button"
           onClick={onClick}
           disabled={btn.disabled}
-          className={`px-4 py-2 rounded-full text-sm font-bold transition enabled:active:scale-95
+          className={`inline-flex items-center gap-1 h-10 px-4 rounded-xl text-sm font-semibold transition-colors enabled:active:scale-95
             ${BUTTON_STYLE[btn.style]}`}
         >
-          {btn.style === 'done' && club.my_status !== 'rejected' ? '✓ ' : ''}
+          {btn.style === 'done' && club.my_status !== 'rejected' && <Check className="w-4 h-4" aria-hidden="true" />}
           {btn.label}
         </button>
       </div>

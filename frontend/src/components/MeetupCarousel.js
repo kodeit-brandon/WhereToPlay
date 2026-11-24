@@ -1,8 +1,11 @@
 import { Link } from 'react-router-dom';
+import { Zap } from 'lucide-react';
 import { ChevronRightIcon, ClockIcon, PinIcon } from './Icons';
+import SportIcon from './SportIcon';
+import { formatDistance } from '../location/geo';
 
 const STATUS_STYLE = {
-  모집중: 'bg-mint-500 text-white',
+  모집중: 'bg-brand-500 text-white',
   마감임박: 'bg-red-500 text-white',
   마감: 'bg-gray-400 text-white',
 };
@@ -15,11 +18,9 @@ function MeetupCard({ meetup }) {
         <div
           className={`relative h-28 bg-gradient-to-br ${meetup.gradient} flex items-center justify-center`}
         >
-          <span className="text-5xl drop-shadow" aria-hidden>
-            {meetup.emoji}
-          </span>
+          <SportIcon name={meetup.sport} className="w-14 h-14 text-white drop-shadow" strokeWidth={1.5} />
           <span
-            className={`absolute top-2 left-2 text-[11px] font-bold px-2 py-0.5 rounded-full ${STATUS_STYLE[meetup.status]}`}
+            className={`absolute top-2 left-2 text-[11px] font-semibold px-2 py-0.5 rounded-md ${STATUS_STYLE[meetup.status]}`}
           >
             {meetup.status}
           </span>
@@ -38,6 +39,7 @@ function MeetupCard({ meetup }) {
           <p className="mt-0.5 flex items-center gap-1 text-xs text-gray-500 truncate">
             <PinIcon className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">{meetup.place}</span>
+            {meetup.distance != null && <span className="shrink-0 font-semibold text-gray-700">· {formatDistance(meetup.distance)}</span>}
           </p>
         </div>
       </Link>
@@ -62,8 +64,11 @@ export default function MeetupCarousel({ meetups, loading }) {
   return (
     <section className="mt-6">
       <div className="flex items-center justify-between px-4 mb-3">
-        <h2 className="text-lg font-black text-gray-900">오늘의 번개 모임 ⚡</h2>
-        <button type="button" className="flex items-center text-sm text-gray-500">
+        <h2 className="flex items-center gap-1.5 text-lg font-bold text-gray-900">
+          <Zap className="w-5 h-5 text-amber-400 fill-amber-400" aria-hidden="true" />
+          오늘의 번개 모임
+        </h2>
+        <button type="button" className="flex items-center text-sm font-medium text-gray-500 hover:text-gray-900">
           전체보기 <ChevronRightIcon />
         </button>
       </div>

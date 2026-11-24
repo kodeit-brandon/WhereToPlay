@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Lock } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
 import { FormError, SubmitButton, TextField } from '../components/AuthLayout';
@@ -8,7 +9,7 @@ import { useAuth } from '../auth/AuthContext';
 import { toDateInput } from '../utils/datetime';
 
 const fieldBox =
-  'w-full px-4 py-3.5 rounded-2xl bg-white text-[15px] text-gray-900 placeholder-gray-300 border-2 border-transparent outline-none transition shadow-card focus:border-mint-500';
+  'w-full px-4 py-3 min-h-[52px] rounded-xl bg-white text-[15px] text-gray-900 placeholder-gray-400 border border-gray-200 outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10';
 
 function Label({ htmlFor, children }) {
   return (
@@ -143,10 +144,10 @@ export default function ScheduleForm() {
 
         {denied && (
           <div className="px-4 py-20 text-center">
-            <p className="text-4xl">🔒</p>
+            <Lock className="mx-auto w-10 h-10 text-gray-300" strokeWidth={1.6} aria-hidden="true" />
             <p className="mt-3 text-sm text-gray-600">{loadError ||
-                (info && !info.can_manage ? '방장 또는 운영진만 일정을 만들 수 있어요.' : '이미 시작했거나 지난 일정은 수정할 수 없어요.')}</p>
-            <Link to={`/clubs/${clubId}`} className="inline-block mt-5 px-5 py-2 rounded-full bg-mint-500 text-white text-sm font-bold">
+                (info && !info.can_manage ? '회장 또는 일정 관리 권한이 있는 운영진만 일정을 만들 수 있어요.' : '이미 시작했거나 지난 일정은 수정할 수 없어요.')}</p>
+            <Link to={`/clubs/${clubId}`} className="inline-flex items-center justify-center mt-5 h-11 px-5 rounded-xl bg-brand-500 text-white text-sm font-semibold hover:bg-brand-600 transition-colors">
               돌아가기
             </Link>
           </div>
@@ -157,8 +158,8 @@ export default function ScheduleForm() {
         {!denied && info && (
           <form onSubmit={onSubmit} noValidate className="px-5 pt-5 space-y-5">
             <div className="flex items-center gap-2 text-sm text-gray-500">
-              <span className="px-2 py-0.5 rounded-full bg-mint-50 text-mint-700 font-bold text-xs">{info.club.name}</span>
-              {isEdit ? '의 일정을 수정해요 ✏️' : '에 새 운동 일정을 올려요 🏃'}
+              <span className="px-2 py-0.5 rounded-md bg-brand-50 text-brand-600 font-semibold text-xs">{info.club.name}</span>
+              {isEdit ? '의 일정을 수정해요' : '에 새 운동 일정을 올려요'}
             </div>
 
             <TextField

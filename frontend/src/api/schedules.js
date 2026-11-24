@@ -22,7 +22,7 @@ export async function voteSchedule(scheduleId, response) {
   return res.data;
 }
 
-/** 새 일정 생성 (방장·운영진) → { message, schedule } */
+/** 새 일정 생성 (회장·일정 관리 운영진) → { message, schedule } */
 export async function createSchedule(clubId, body) {
   const res = await axios.post(`${API_BASE}/api/clubs/${clubId}/schedules`, body, auth());
   return res.data;
@@ -34,13 +34,13 @@ export async function fetchVenues() {
   return res.data;
 }
 
-/** 일정 수정 (방장·운영진) → { message, schedule } */
+/** 일정 수정 (회장·일정 관리 운영진) → { message, schedule } */
 export async function updateSchedule(scheduleId, body) {
   const res = await axios.put(`${API_BASE}/api/schedules/${scheduleId}`, body, auth());
   return res.data;
 }
 
-/** 일정 삭제 (방장·운영진, 참석 투표도 함께 삭제) → { message } */
+/** 일정 삭제 (회장·일정 관리 운영진, 참석 투표도 함께 삭제) → { message } */
 export async function deleteSchedule(scheduleId) {
   const res = await axios.delete(`${API_BASE}/api/schedules/${scheduleId}`, auth());
   return res.data;

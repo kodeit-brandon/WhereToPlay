@@ -24,6 +24,7 @@ DROP TABLE IF EXISTS ledgers;
 DROP TABLE IF EXISTS rsvps;
 DROP TABLE IF EXISTS schedules;
 DROP TABLE IF EXISTS club_members;
+DROP TABLE IF EXISTS club_roles;
 DROP TABLE IF EXISTS clubs;
 DROP TABLE IF EXISTS venues;
 DROP TABLE IF EXISTS sports;
@@ -94,20 +95,38 @@ CREATE TABLE clubs (
 );
 CREATE INDEX idx_clubs_venue ON clubs(venue_id);
 
+-- 3-1. 동호회 운영진 직책 (회장이 직접 만들고 권한을 정한다. 개설 시 부회장·총무 자동 생성)
+CREATE TABLE club_roles (
+  id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+  club_id              INTEGER NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
+  name                 TEXT    NOT NULL,                                                   -- 직책명 (부회장, 총무 ...)
+  can_manage_schedules INTEGER NOT NULL DEFAULT 0 CHECK (can_manage_schedules IN (0, 1)),  -- 일정 관리
+  can_manage_members   INTEGER NOT NULL DEFAULT 0 CHECK (can_manage_members IN (0, 1)),    -- 회원 승인·강퇴
+  can_manage_club      INTEGER NOT NULL DEFAULT 0 CHECK (can_manage_club IN (0, 1)),       -- 동호회 정보 수정
+  sort_order           INTEGER NOT NULL DEFAULT 0,                                         -- 노출 순서 (오름차순)
+  created_at           DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (club_id, name)
+);
+CREATE INDEX idx_club_roles_club ON club_roles(club_id, sort_order);
+
 -- 4. 동호회 가입 명부
+--  role: 'admin'(회장) | 'member'. 운영진은 role='member' + custom_role_id(직책)로 표현한다.
 CREATE TABLE club_members (
-  id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  club_id    INTEGER NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
-  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  role       TEXT    NOT NULL DEFAULT 'member'
-             CHECK (role IN ('member', 'owner', 'manager', 'treasurer')),    -- 일반/방장/운영진/총무
-  status     TEXT    NOT NULL DEFAULT 'pending'
-             CHECK (status IN ('pending', 'approved', 'rejected', 'left')),  -- 승인대기/승인/거절/탈퇴
-  joined_at  DATETIME,
-  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  club_id        INTEGER NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
+  user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role           TEXT    NOT NULL DEFAULT 'member'
+                 CHECK (role IN ('member', 'admin')),                             -- 일반 회원/회장
+  custom_role_id INTEGER REFERENCES club_roles(id) ON DELETE SET NULL,            -- 운영진 직책 (NULL = 일반 회원)
+  status         TEXT    NOT NULL DEFAULT 'pending'
+                 CHECK (status IN ('pending', 'approved', 'rejected', 'left')),  -- 승인대기/승인/거절/탈퇴
+  joined_at      DATETIME,
+  created_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CHECK (role = 'member' OR custom_role_id IS NULL),                              -- 회장은 직책 없음
   UNIQUE (club_id, user_id)
 );
 CREATE INDEX idx_club_members_user ON club_members(user_id);
+CREATE INDEX idx_club_members_custom_role ON club_members(custom_role_id);
 
 -- 5. 동호회 운동 일정
 CREATE TABLE schedules (
@@ -220,26 +239,40 @@ INSERT INTO clubs (venue_id, owner_id, name, description, is_public, recruit_sta
   (6, 2, '강남 퇴근FC',        '역삼·선릉 직장인 실내 풋살',         1, 'recruiting',   18, 35000, '초보~중수',      '매주 화 20:00~22:00',    '2026-11-15 20:00:00');
 
 INSERT INTO club_members (club_id, user_id, role, status, joined_at) VALUES
-  (1, 1, 'owner',     'approved', '2026-09-01 10:00:00'),
-  (1, 4, 'treasurer', 'approved', '2026-09-02 10:00:00'),
-  (1, 3, 'manager',   'approved', '2026-09-05 10:00:00'),
+  (1, 1, 'admin',     'approved', '2026-09-01 10:00:00'),
+  (1, 4, 'member',    'approved', '2026-09-02 10:00:00'),
+  (1, 3, 'member',    'approved', '2026-09-05 10:00:00'),
   (1, 6, 'member',    'approved', '2026-10-01 10:00:00'),
   (1, 2, 'member',    'pending',  NULL),
-  (2, 2, 'owner',     'approved', '2026-08-15 19:00:00'),
+  (2, 2, 'admin',     'approved', '2026-08-15 19:00:00'),
   (2, 1, 'member',    'approved', '2026-08-20 19:00:00'),
-  (2, 5, 'manager',   'approved', '2026-08-21 19:00:00'),
-  (3, 3, 'owner',     'approved', '2026-07-01 09:00:00'),
+  (2, 5, 'member',    'approved', '2026-08-21 19:00:00'),
+  (3, 3, 'admin',     'approved', '2026-07-01 09:00:00'),
   (3, 6, 'member',    'pending',  NULL),
-  (4, 5, 'owner',     'approved', '2026-06-01 18:00:00'),
+  (4, 5, 'admin',     'approved', '2026-06-01 18:00:00'),
   (4, 2, 'member',    'approved', '2026-06-10 18:00:00'),
-  (5, 4, 'owner',     'approved', '2026-11-10 07:00:00'),
+  (5, 4, 'admin',     'approved', '2026-11-10 07:00:00'),
   (5, 1, 'member',    'approved', '2026-11-11 07:00:00'),
-  (6, 6, 'owner',     'approved', '2026-11-12 20:00:00'),
-  (7, 1, 'owner',     'approved', '2026-05-01 19:00:00'),
+  (6, 6, 'admin',     'approved', '2026-11-12 20:00:00'),
+  (7, 1, 'admin',     'approved', '2026-05-01 19:00:00'),
   (7, 3, 'member',    'approved', '2026-05-10 19:00:00'),
   (7, 4, 'member',    'approved', '2026-06-01 19:00:00'),
-  (8, 2, 'owner',     'approved', '2026-11-15 20:00:00'),
+  (8, 2, 'admin',     'approved', '2026-11-15 20:00:00'),
   (8, 5, 'member',    'approved', '2026-11-16 20:00:00');
+
+-- 기본 직책: 모든 동호회에 부회장(전체 관리)·총무(일정 관리)
+INSERT INTO club_roles (club_id, name, can_manage_schedules, can_manage_members, can_manage_club, sort_order)
+  SELECT id, '부회장', 1, 1, 1, 10 FROM clubs;
+INSERT INTO club_roles (club_id, name, can_manage_schedules, can_manage_members, can_manage_club, sort_order)
+  SELECT id, '총무', 1, 0, 0, 20 FROM clubs;
+
+-- 직책 부여: 현우(잠실 셔틀콕즈)·동현(성수 FC) = 부회장, 서연(잠실 셔틀콕즈) = 총무
+UPDATE club_members SET custom_role_id =
+  (SELECT r.id FROM club_roles r WHERE r.club_id = club_members.club_id AND r.name = '부회장')
+  WHERE (club_id, user_id) IN (VALUES (1, 3), (2, 5));
+UPDATE club_members SET custom_role_id =
+  (SELECT r.id FROM club_roles r WHERE r.club_id = club_members.club_id AND r.name = '총무')
+  WHERE (club_id, user_id) IN (VALUES (1, 4));
 
 INSERT INTO schedules (club_id, venue_id, created_by, title, description, start_at, end_at, capacity, fee, rsvp_deadline) VALUES
   (1, 1, 1, '토요 정기 운동',     '복식 위주로 진행합니다',   '2026-11-21 09:00:00', '2026-11-21 12:00:00', 20, 5000,  '2026-11-20 22:00:00'),
@@ -305,7 +338,7 @@ function run() {
         return db.exec('ROLLBACK;', () => db.close());
       }
 
-      const tables = ['users', 'sports', 'venues', 'clubs', 'club_members', 'schedules', 'rsvps', 'ledgers', 'chat_rooms', 'messages'];
+      const tables = ['users', 'sports', 'venues', 'clubs', 'club_roles', 'club_members', 'schedules', 'rsvps', 'ledgers', 'chat_rooms', 'messages'];
       const counts = tables.map((t) => `SELECT '${t}' AS tbl, COUNT(*) AS cnt FROM ${t}`).join(' UNION ALL ');
       db.all(counts, (err, rows) => {
         if (!err) {

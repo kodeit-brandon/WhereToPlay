@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { MapPinOff } from 'lucide-react';
 
 /** 좌표 미리보기용 카카오맵 (마커 1개, 조작 가능). SDK 가 없으면 안내 표시 */
 export default function KakaoMapPreview({ lat, lng, className = '' }) {
@@ -33,7 +34,7 @@ export default function KakaoMapPreview({ lat, lng, className = '' }) {
   if (!ok) {
     return (
       <div className={`flex flex-col items-center justify-center bg-gray-100 text-center text-xs text-gray-500 ${className}`}>
-        <span className="text-3xl" aria-hidden>🗺️</span>
+        <MapPinOff className="w-8 h-8 text-gray-300" strokeWidth={1.6} aria-hidden="true" />
         <p className="mt-2 font-bold">카카오맵을 불러오지 못했어요</p>
         <p>REACT_APP_KAKAO_MAP_KEY 설정을 확인해 주세요</p>
       </div>

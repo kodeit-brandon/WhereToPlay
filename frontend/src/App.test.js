@@ -4,6 +4,7 @@ import axios from 'axios';
 import { AppRoutes } from './App';
 import { AuthProvider } from './auth/AuthContext';
 import { resetSportsCache } from './sports/sportsStore';
+import { resetUserLocation } from './location/locationStore';
 
 jest.mock('axios');
 
@@ -92,6 +93,7 @@ const ME = { id: 7, email: 'test@example.com', nickname: '테스터', phone: nul
 beforeEach(() => {
   localStorage.clear();
   resetSportsCache();
+  resetUserLocation();
   jest.spyOn(window, 'confirm').mockReturnValue(true);
   jest.spyOn(window, 'alert').mockImplementation(() => {});
   axios.get.mockImplementation((url) => {
@@ -104,15 +106,18 @@ test('메인 화면의 주요 섹션과 API 데이터를 보여준다', async ()
   renderApp();
   expect(screen.getByText('송파구 잠실동')).toBeInTheDocument();
   expect(screen.getByText('장비 챙겨서 운동장으로!')).toBeInTheDocument();
-  expect(screen.getByText('오늘의 번개 모임 ⚡')).toBeInTheDocument();
+  expect(screen.getByText('오늘의 번개 모임')).toBeInTheDocument();
   expect(await screen.findByRole('heading', { name: '잠실 배드민턴 체육관' })).toBeInTheDocument();
 });
 
 test('카테고리를 누르면 해당 종목 장소만 보여준다', async () => {
   renderApp();
   await screen.findByRole('heading', { name: '성수 루프탑 풋살장' });
-  fireEvent.click(screen.getByRole('button', { name: /🏸\s*배드민턴/ }));
-  expect(screen.getByText('🏸 배드민턴 장소')).toBeInTheDocument();
+  const badminton = screen.getByRole('button', { name: '배드민턴' });
+  // 종목 칸은 이모지 대신 라인 아이콘
+  expect(within(badminton).getByTestId('sport-icon-배드민턴')).toBeInTheDocument();
+  fireEvent.click(badminton);
+  expect(screen.getByText('배드민턴 장소')).toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: '성수 루프탑 풋살장' })).not.toBeInTheDocument();
 });
 
@@ -125,8 +130,8 @@ test('장소 카드를 누르면 동호회 메뉴판 화면으로 이동한다',
 
 test('동호회 카드에 상태 뱃지, 회원 수, 실력, 활동 시간, 버튼을 보여준다', async () => {
   renderApp('/venues/1');
-  expect(await screen.findByText('🔥 신규 모집중')).toBeInTheDocument();
-  expect(screen.getByText('🔒 마감')).toBeInTheDocument();
+  expect(await screen.findByText('신규 모집중')).toBeInTheDocument();
+  expect(screen.getByText('모집 마감')).toBeInTheDocument();
   expect(screen.getByText('4 / 30명')).toBeInTheDocument();
   expect(screen.getByText('초보~중수')).toBeInTheDocument();
   expect(screen.getByText('매주 토 09:00~12:00')).toBeInTheDocument();
@@ -158,7 +163,7 @@ test('로그인 성공 시 토큰을 저장하고 메인으로 이동, 마이페
   fireEvent.change(screen.getByLabelText('비밀번호'), { target: { value: 'password123' } });
   fireEvent.click(screen.getByRole('button', { name: '로그인' }));
 
-  expect(await screen.findByText('오늘의 번개 모임 ⚡')).toBeInTheDocument();
+  expect(await screen.findByText('오늘의 번개 모임')).toBeInTheDocument();
   expect(axios.post).toHaveBeenCalledWith('http://localhost:5001/api/auth/login', {
     email: 'test@example.com',
     password: 'password123',
@@ -170,7 +175,7 @@ test('로그인 성공 시 토큰을 저장하고 메인으로 이동, 마이페
 
   fireEvent.click(screen.getByRole('button', { name: '로그아웃' }));
   await waitFor(() => expect(localStorage.getItem('wtp.token')).toBeNull());
-  expect(await screen.findByText('오늘의 번개 모임 ⚡')).toBeInTheDocument();
+  expect(await screen.findByText('오늘의 번개 모임')).toBeInTheDocument();
 });
 
 test('로그인 실패 시 서버 에러 메시지를 보여준다', async () => {
@@ -198,7 +203,7 @@ test('회원가입은 입력값을 검증하고, 성공하면 바로 로그인 �
 
   axios.post.mockResolvedValueOnce({ data: { token: FAKE_TOKEN, user: { ...ME, nickname: '새친구' } } });
   fireEvent.click(screen.getByRole('button', { name: '가입하고 시작하기' }));
-  expect(await screen.findByText('오늘의 번개 모임 ⚡')).toBeInTheDocument();
+  expect(await screen.findByText('오늘의 번개 모임')).toBeInTheDocument();
   expect(localStorage.getItem('wtp.token')).toBe(FAKE_TOKEN);
 });
 
@@ -227,7 +232,7 @@ describe('동호회 가입 신청', () => {
     fireEvent.click(screen.getByRole('button', { name: '로그인' }));
 
     // 메인이 아니라 보던 동호회 화면으로 복귀, 이번엔 토큰을 담아 목록을 다시 조회
-    expect(await screen.findByText('동호회 메뉴판 📋')).toBeInTheDocument();
+    expect(await screen.findByText('동호회 메뉴판')).toBeInTheDocument();
     await waitFor(() =>
       expect(axios.get).toHaveBeenCalledWith('http://localhost:5001/api/venues/1/clubs', {
         headers: { Authorization: `Bearer ${FAKE_TOKEN}` },
@@ -239,14 +244,14 @@ describe('동호회 가입 신청', () => {
     localStorage.setItem('wtp.token', FAKE_TOKEN);
     localStorage.setItem('wtp.user', JSON.stringify(ME));
     axios.post.mockResolvedValueOnce({
-      data: { message: '가입 신청이 완료되었습니다. 방장의 승인을 기다려주세요!', membership: { status: 'pending' } },
+      data: { message: '가입 신청이 완료되었습니다. 회장의 승인을 기다려주세요!', membership: { status: 'pending' } },
     });
     renderApp('/venues/1');
 
     fireEvent.click(await screen.findByRole('button', { name: '가입/문의' }));
 
     expect(await screen.findByRole('dialog')).toHaveTextContent(
-      '가입 신청이 완료되었습니다. 방장의 승인을 기다려주세요!'
+      '가입 신청이 완료되었습니다. 회장의 승인을 기다려주세요!'
     );
     expect(axios.post).toHaveBeenCalledWith('http://localhost:5001/api/clubs/1/join', null, {
       headers: { Authorization: `Bearer ${FAKE_TOKEN}` },
@@ -273,7 +278,7 @@ describe('동호회 가입 신청', () => {
   test('이미 신청한 동호회면 서버 안내를 보여주고 버튼을 신청 완료로 바꾼다', async () => {
     localStorage.setItem('wtp.token', FAKE_TOKEN);
     axios.post.mockRejectedValueOnce({
-      response: { status: 409, data: { error: '이미 가입 신청한 동호회입니다. 방장의 승인을 기다려주세요.', status: 'pending' } },
+      response: { status: 409, data: { error: '이미 가입 신청한 동호회입니다. 회장의 승인을 기다려주세요.', status: 'pending' } },
     });
     renderApp('/venues/1');
 
@@ -299,7 +304,7 @@ describe('내 모임 / 동호회 관리', () => {
   const MY_CLUBS = [
     {
       id: 1, name: '잠실 셔틀콕즈', venue: { id: 1, name: '잠실 배드민턴 체육관', sport: '배드민턴' },
-      member_count: 4, max_members: 30, my_role: 'owner', my_role_label: '방장', my_status: 'approved',
+      member_count: 4, max_members: 30, my_role: 'admin', my_role_label: '회장', my_custom_role: null, my_status: 'approved',
       can_manage: true, pending_count: 2,
     },
     {
@@ -310,14 +315,19 @@ describe('내 모임 / 동호회 관리', () => {
   ];
   const MEMBERS = {
     club: { id: 1, name: '잠실 셔틀콕즈', venue_id: 1, venue_name: '잠실 배드민턴 체육관', sport: '배드민턴', max_members: 30, member_count: 2 },
-    my_role: 'owner',
+    my_role: 'admin',
+    my_role_label: '회장',
+    my_custom_role: null,
+    is_president: true,
+    permissions: { manage_schedules: true, manage_members: true, manage_club: true },
+    can_access_manage: true,
     pending: [
-      { user_id: 2, nickname: '지영', bio: '풋살 3년차', role: 'member', role_label: '회원', status: 'pending', applied_at: '2026-11-18 01:00:00' },
-      { user_id: 9, nickname: '새친구', bio: null, role: 'member', role_label: '회원', status: 'pending', applied_at: '2026-11-18 02:00:00' },
+      { user_id: 2, nickname: '지영', bio: '풋살 3년차', role: 'member', custom_role_id: null, custom_role_name: null, role_label: '회원', status: 'pending', applied_at: '2026-11-18 01:00:00' },
+      { user_id: 9, nickname: '새친구', bio: null, role: 'member', custom_role_id: null, custom_role_name: null, role_label: '회원', status: 'pending', applied_at: '2026-11-18 02:00:00' },
     ],
     members: [
-      { user_id: 1, nickname: '민수', role: 'owner', role_label: '방장', status: 'approved', joined_at: '2026-09-01 10:00:00' },
-      { user_id: 3, nickname: '현우', role: 'manager', role_label: '운영진', status: 'approved', joined_at: '2026-09-05 10:00:00' },
+      { user_id: 1, nickname: '민수', role: 'admin', custom_role_id: null, custom_role_name: null, role_label: '회장', status: 'approved', joined_at: '2026-09-01 10:00:00' },
+      { user_id: 3, nickname: '현우', role: 'member', custom_role_id: 11, custom_role_name: '부회장', role_label: '부회장', status: 'approved', joined_at: '2026-09-05 10:00:00' },
     ],
   };
 
@@ -327,6 +337,7 @@ describe('내 모임 / 동호회 관리', () => {
       if (url.endsWith('/api/auth/me')) return Promise.resolve({ data: { user: ME } });
       if (url.endsWith('/api/me/clubs')) return Promise.resolve({ data: { clubs: MY_CLUBS } });
       if (url.endsWith('/members')) return Promise.resolve({ data: MEMBERS });
+      if (url.endsWith('/roles')) return Promise.resolve({ data: { roles: [] } });
       return Promise.resolve({ data: VENUES });
     });
   });
@@ -400,10 +411,10 @@ describe('내 모임 / 동호회 관리', () => {
   test('관리 권한이 없으면 서버 안내를 보여준다', async () => {
     axios.get.mockImplementation((url) => {
       if (url.endsWith('/api/auth/me')) return Promise.resolve({ data: { user: ME } });
-      return Promise.reject({ response: { status: 403, data: { error: '방장 또는 운영진만 이용할 수 있습니다.' } } });
+      return Promise.reject({ response: { status: 403, data: { error: '회장 또는 운영진만 이용할 수 있습니다.' } } });
     });
     renderApp('/clubs/2/manage');
-    expect(await screen.findByText('방장 또는 운영진만 이용할 수 있습니다.')).toBeInTheDocument();
+    expect(await screen.findByText('회장 또는 운영진만 이용할 수 있습니다.')).toBeInTheDocument();
   });
 });
 
@@ -430,9 +441,10 @@ describe('동호회 일정 & 참석 투표', () => {
   };
   const listResponse = (canManage) => ({
     club: { id: 1, name: '잠실 셔틀콕즈', venue_id: 1, venue_name: '잠실 배드민턴 체육관', sport: '배드민턴', member_count: 5, max_members: 30 },
-    my_role: canManage ? 'owner' : 'member',
-    my_role_label: canManage ? '방장' : '회원',
+    my_role: canManage ? 'admin' : 'member',
+    my_role_label: canManage ? '회장' : '회원',
     can_manage: canManage,
+    can_access_manage: canManage,
     schedules: [S1, S5],
   });
 
@@ -457,7 +469,7 @@ describe('동호회 일정 & 참석 투표', () => {
     expect(await screen.findByText('토요 정기 운동')).toBeInTheDocument();
     expect(axios.get).toHaveBeenCalledWith('http://localhost:5001/api/clubs/1/schedules?scope=upcoming', AUTH);
     expect(screen.getByText('모집중')).toBeInTheDocument();
-    expect(screen.getByText('🔥 정원 마감')).toBeInTheDocument();
+    expect(screen.getByText('정원 마감')).toBeInTheDocument();
     expect(screen.getAllByText('잠실 배드민턴 체육관').length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: /토요 정기 운동 11월 21일/ })).toHaveTextContent('2 / 20명');
     // 일반 회원에게는 FAB가 없다
@@ -506,7 +518,7 @@ describe('동호회 일정 & 참석 투표', () => {
     expect(screen.getByRole('button', { name: /^미정/ })).toBeEnabled();
   });
 
-  test('방장에게는 새 일정 FAB가 보이고, 폼을 제출하면 일정 생성 API를 호출한 뒤 돌아온다', async () => {
+  test('회장에게는 새 일정 FAB가 보이고, 폼을 제출하면 일정 생성 API를 호출한 뒤 돌아온다', async () => {
     mockGets(true);
     axios.post.mockResolvedValueOnce({ data: { message: '새 일정이 등록되었습니다.', schedule: { id: 9 } } });
     renderApp('/clubs/1');
@@ -533,7 +545,7 @@ describe('동호회 일정 & 참석 투표', () => {
       )
     );
     expect(await screen.findByText('새 일정이 등록되었어요 🎉')).toBeInTheDocument();
-    expect(await screen.findByText('다가오는 일정 📅')).toBeInTheDocument();
+    expect(await screen.findByText('다가오는 일정')).toBeInTheDocument();
   });
 
   test('일정 폼은 지난 시각이면 제출하지 않는다', async () => {
@@ -549,7 +561,7 @@ describe('동호회 일정 & 참석 투표', () => {
   test('일반 회원이 폼 주소로 직접 들어오면 권한 안내를 보여준다', async () => {
     mockGets(false);
     renderApp('/clubs/1/schedules/new');
-    expect(await screen.findByText('방장 또는 운영진만 일정을 만들 수 있어요.')).toBeInTheDocument();
+    expect(await screen.findByText('회장 또는 일정 관리 권한이 있는 운영진만 일정을 만들 수 있어요.')).toBeInTheDocument();
   });
 });
 
@@ -600,7 +612,7 @@ describe('동호회 단체 채팅', () => {
     expect(others).toHaveClass('bg-gray-100');
     expect(others.closest('li')).toHaveTextContent('민수'); // 닉네임 + 프로필
     const mine = screen.getByText('저 참석할게요');
-    expect(mine).toHaveClass('bg-mint-500');
+    expect(mine).toHaveClass('bg-brand-500');
     expect(mine.closest('li')).toHaveClass('justify-end');
     expect(screen.getByText('잠실 셔틀콕즈 단체방이 생성되었습니다.')).toBeInTheDocument(); // 시스템 메시지
     expect(screen.getByText('2026년 11월 17일 화요일')).toBeInTheDocument(); // 날짜 구분선
@@ -619,7 +631,7 @@ describe('동호회 단체 채팅', () => {
     const sent = socket.emitted.find((e) => e.ev === 'chat:send');
     expect(sent.payload).toMatchObject({ clubId: 1, content: '안녕하세요!' });
     expect(sent.payload.clientId).toBeTruthy();
-    expect(await screen.findByText('안녕하세요!')).toHaveClass('bg-mint-500');
+    expect(await screen.findByText('안녕하세요!')).toHaveClass('bg-brand-500');
     expect(screen.getByLabelText('메시지 입력')).toHaveValue('');
 
     // 같은 메시지가 방 전체 브로드캐스트로 다시 와도 중복되지 않는다
@@ -689,8 +701,8 @@ describe('동호회 만들기', () => {
   ];
   const NEW_CLUB_DETAIL = {
     club: { id: 9, name: '반포 나이트 농구', venue_id: 4, venue_name: '반포 한강 농구장', sport: '농구', member_count: 1, max_members: 15 },
-    my_role: 'owner',
-    my_role_label: '방장',
+    my_role: 'admin',
+    my_role_label: '회장',
     can_manage: true,
     schedules: [],
   };
@@ -716,7 +728,7 @@ describe('동호회 만들기', () => {
 
   test('장소를 고르고 이름·소개를 입력하면 개설 API를 호출하고, 새 동호회 상세로 이동한다', async () => {
     axios.post.mockResolvedValueOnce({
-      data: { message: '동호회가 개설되었습니다.', club: { id: 9, name: '반포 나이트 농구', venue_id: 4, my_role: 'owner' } },
+      data: { message: '동호회가 개설되었습니다.', club: { id: 9, name: '반포 나이트 농구', venue_id: 4, my_role: 'admin' } },
     });
     renderApp('/clubs/new');
 
@@ -737,9 +749,9 @@ describe('동호회 만들기', () => {
         AUTH
       )
     );
-    // 새 동호회 상세 화면 + 방장 권한(FAB) + 개설 완료 안내
+    // 새 동호회 상세 화면 + 회장 권한(FAB) + 개설 완료 안내
     expect(await screen.findByText("'반포 나이트 농구' 동호회가 개설되었어요 🎉")).toBeInTheDocument();
-    expect(await screen.findByText('다가오는 일정 📅')).toBeInTheDocument();
+    expect(await screen.findByText('다가오는 일정')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /새 일정 만들기/ })).toBeInTheDocument();
   });
 
@@ -791,8 +803,8 @@ describe('동호회 개설 + 장소 직접 등록 (카카오맵)', () => {
   ];
   const detail = (venueStatus) => ({
     club: { id: 12, name: '석촌 콕콕', venue_id: 7, venue_name: '석촌호수 야외 배드민턴장', venue_status: venueStatus, sport: '배드민턴', member_count: 1, max_members: null },
-    my_role: 'owner',
-    my_role_label: '방장',
+    my_role: 'admin',
+    my_role_label: '회장',
     can_manage: true,
     schedules: [],
   });
@@ -906,7 +918,7 @@ describe('동호회 개설 + 장소 직접 등록 (카카오맵)', () => {
           data: {
             clubs: [
               { id: 12, name: '석촌 콕콕', venue: { id: 7, name: '석촌호수 야외 배드민턴장', sport: '배드민턴', status: 'pending' },
-                member_count: 1, max_members: null, my_role: 'owner', my_role_label: '방장', my_status: 'approved', can_manage: true, pending_count: 0 },
+                member_count: 1, max_members: null, my_role: 'admin', my_role_label: '회장', my_status: 'approved', can_manage: true, pending_count: 0 },
               { id: 2, name: '성수 FC', venue: { id: 2, name: '성수 루프탑 풋살장', sport: '풋살', status: 'approved' },
                 member_count: 3, max_members: 16, my_role: 'member', my_role_label: '회원', my_status: 'approved', can_manage: false },
             ],
@@ -946,7 +958,7 @@ describe('동호회 개설 + 장소 직접 등록 (카카오맵)', () => {
     axios.post.mockResolvedValueOnce({
       data: {
         message: '동호회가 개설되었습니다. 장소는 관리자 승인 후 지도에 공개됩니다.',
-        club: { id: 12, name: '석촌 콕콕', venue_id: 7, venue_status: 'pending', my_role: 'owner' },
+        club: { id: 12, name: '석촌 콕콕', venue_id: 7, venue_status: 'pending', my_role: 'admin' },
       },
     });
     renderApp('/clubs/new');
@@ -1015,7 +1027,7 @@ describe('동호회 개설 + 장소 직접 등록 (카카오맵)', () => {
   test("'내 모임' 목록에서 장소 승인 대기 중인 동호회에 뱃지를 보여준다", async () => {
     renderApp('/my-clubs');
     const pendingRow = (await screen.findByText('석촌 콕콕')).closest('li');
-    expect(within(pendingRow).getByText('⏳ 장소 승인 대기 중')).toBeInTheDocument();
+    expect(within(pendingRow).getByText('장소 승인 대기 중')).toBeInTheDocument();
     const approvedRow = screen.getByText('성수 FC').closest('li');
     expect(within(approvedRow).queryByText(/장소 승인 대기 중/)).not.toBeInTheDocument();
   });
@@ -1026,7 +1038,7 @@ describe('동호회 개설 + 장소 직접 등록 (카카오맵)', () => {
       return Promise.resolve({ data: detail('approved') });
     });
     renderApp('/clubs/12');
-    expect(await screen.findByText('다가오는 일정 📅')).toBeInTheDocument();
+    expect(await screen.findByText('다가오는 일정')).toBeInTheDocument();
     expect(screen.queryByText('장소 승인 대기 중')).not.toBeInTheDocument();
   });
 
@@ -1098,7 +1110,7 @@ describe('동호회 개설 + 장소 직접 등록 (카카오맵)', () => {
       search('올림픽로 25');
       const list = await screen.findByRole('listbox', { name: '검색 결과' });
       expect(within(list).getAllByRole('option')).toHaveLength(1);
-      expect(list).toHaveTextContent('🏠');
+      expect(list).toHaveTextContent('주소');
       expect(list).toHaveTextContent('잠실종합운동장');
     });
 
@@ -1166,7 +1178,7 @@ describe('최고 관리자 백오피스', () => {
     loginAs(ME);
     mockAdminApi(ME);
     renderApp('/admin');
-    expect(await screen.findByText('오늘의 번개 모임 ⚡')).toBeInTheDocument();
+    expect(await screen.findByText('오늘의 번개 모임')).toBeInTheDocument();
     expect(window.alert).toHaveBeenCalledWith('최고 관리자만 접근할 수 있는 페이지예요.');
     expect(screen.queryByText('SUPER ADMIN')).not.toBeInTheDocument();
   });
@@ -1231,7 +1243,7 @@ describe('최고 관리자 백오피스', () => {
     expect(within(panel).getByRole('link', { name: /카카오 로드뷰 보기/ })).toHaveAttribute('target', '_blank');
     expect(within(panel).getByText('코드아이티 동호회')).toBeInTheDocument();
 
-    fireEvent.click(within(panel).getByRole('button', { name: '✓ 승인' }));
+    fireEvent.click(within(panel).getByRole('button', { name: '승인' }));
     await waitFor(() => expect(axios.put).toHaveBeenCalledWith('http://localhost:5001/api/admin/venues/7', { status: 'approved' }, AUTH));
     expect(await screen.findByRole('status')).toHaveTextContent('장소를 승인했습니다.');
     const list = screen.getByRole('list', { name: '장소 목록' });
@@ -1322,25 +1334,46 @@ describe('동호회 운영 CRUD (일정 수정·삭제 / 회원 역할·내보�
     counts: { attend: 2, maybe: 0, absent: 0 }, my_response: null, is_closed: false, close_reason: null, can_vote: true, can_attend: true,
     created_by: { id: 1, nickname: '민수' },
   };
+  // role: 'admin'(회장) | 'vice'(부회장: 전체 권한) | 'treasurer'(총무: 일정만) | 'member'
+  const ROLES = [
+    { id: 11, name: '부회장', can_manage_schedules: true, can_manage_members: true, can_manage_club: true, sort_order: 10, member_count: 1 },
+    { id: 12, name: '총무', can_manage_schedules: true, can_manage_members: false, can_manage_club: false, sort_order: 20, member_count: 0 },
+  ];
+  const ALL = { manage_schedules: true, manage_members: true, manage_club: true };
+  const PERMS = {
+    admin: ALL,
+    vice: ALL,
+    treasurer: { manage_schedules: true, manage_members: false, manage_club: false },
+    member: { manage_schedules: false, manage_members: false, manage_club: false },
+  };
+  const CUSTOM = { vice: { id: 11, name: '부회장' }, treasurer: { id: 12, name: '총무' } };
+  const myFields = (role) => ({
+    my_role: role === 'admin' ? 'admin' : 'member',
+    my_role_label: { admin: '회장', vice: '부회장', treasurer: '총무', member: '회원' }[role],
+    my_custom_role: CUSTOM[role] || null,
+    is_president: role === 'admin',
+    permissions: PERMS[role],
+    can_access_manage: role !== 'member',
+  });
   const clubSchedules = (role) => ({
     club: { id: 1, name: '잠실 셔틀콕즈', venue_id: 1, venue_name: '잠실 배드민턴 체육관', venue_status: 'approved', sport: '배드민턴', member_count: 4, max_members: 30 },
-    my_role: role,
-    my_role_label: { owner: '방장', manager: '운영진', member: '회원' }[role],
-    can_manage: role !== 'member',
+    ...myFields(role),
+    can_manage: PERMS[role].manage_schedules,
     schedules: [SCHEDULE],
   });
-  const membersOf = (myRole) => ({
+  const YUNA = { user_id: 6, nickname: '유나', role: 'member', custom_role_id: null, custom_role_name: null, role_label: '회원', status: 'approved', joined_at: '2026-10-01 10:00:00' };
+  const membersOf = (role) => ({
     club: { id: 1, name: '잠실 셔틀콕즈', description: '초보~중수 환영', venue_id: 1, venue_name: '잠실 배드민턴 체육관', sport: '배드민턴', max_members: 30, member_count: 4 },
-    my_role: myRole,
+    ...myFields(role),
     pending: [],
     members: [
-      { user_id: 1, nickname: '민수', role: 'owner', role_label: '방장', status: 'approved', joined_at: '2026-09-01 10:00:00' },
-      { user_id: 3, nickname: '현우', role: 'manager', role_label: '운영진', status: 'approved', joined_at: '2026-09-05 10:00:00' },
-      { user_id: 6, nickname: '유나', role: 'member', role_label: '회원', status: 'approved', joined_at: '2026-10-01 10:00:00' },
+      { user_id: 1, nickname: '민수', role: 'admin', custom_role_id: null, custom_role_name: null, role_label: '회장', status: 'approved', joined_at: '2026-09-01 10:00:00' },
+      { user_id: 3, nickname: '현우', role: 'member', custom_role_id: 11, custom_role_name: '부회장', role_label: '부회장', status: 'approved', joined_at: '2026-09-05 10:00:00' },
+      YUNA,
     ],
   });
 
-  function setup({ me = ME, role = 'owner' } = {}) {
+  function setup({ me = ME, role = 'admin' } = {}) {
     localStorage.setItem('wtp.token', FAKE_TOKEN);
     localStorage.setItem('wtp.user', JSON.stringify(me));
     axios.get.mockImplementation((url) => {
@@ -1348,6 +1381,7 @@ describe('동호회 운영 CRUD (일정 수정·삭제 / 회원 역할·내보�
       if (url.includes('/api/clubs/1/schedules')) return Promise.resolve({ data: clubSchedules(role) });
       if (url.endsWith('/api/schedules/1')) return Promise.resolve({ data: { schedule: { ...SCHEDULE, attendees: { attend: [], maybe: [], absent: [] } } } });
       if (url.endsWith('/api/clubs/1/members')) return Promise.resolve({ data: membersOf(role) });
+      if (url.endsWith('/api/clubs/1/roles')) return Promise.resolve({ data: { roles: ROLES } });
       if (url.endsWith('/api/venues')) return Promise.resolve({ data: VENUES });
       if (url.endsWith('/api/me/clubs')) return Promise.resolve({ data: { clubs: [] } });
       return Promise.reject(new Error(`unexpected GET ${url}`));
@@ -1368,8 +1402,8 @@ describe('동호회 운영 CRUD (일정 수정·삭제 / 회원 역할·내보�
     expect(within(sheet).queryByRole('button', { name: '삭제' })).not.toBeInTheDocument();
   });
 
-  test('방장/운영진: 수정을 누르면 기존 값이 채워진 폼으로 이동하고, 저장하면 PUT 후 돌아온다', async () => {
-    setup({ role: 'manager' });
+  test('회장/일정 관리 운영진: 수정을 누르면 기존 값이 채워진 폼으로 이동하고, 저장하면 PUT 후 돌아온다', async () => {
+    setup({ role: 'treasurer' });
     axios.put.mockResolvedValueOnce({ data: { message: '일정을 수정했습니다.', schedule: SCHEDULE } });
     const sheet = await openSheet();
     fireEvent.click(await within(sheet).findByRole('button', { name: '수정' }));
@@ -1401,8 +1435,8 @@ describe('동호회 운영 CRUD (일정 수정·삭제 / 회원 역할·내보�
     expect(await screen.findByText('일정을 수정했어요 ✏️')).toBeInTheDocument();
   });
 
-  test('방장/운영진: 삭제는 확인창 후 DELETE하고 목록에서 사라진다 (취소하면 아무 일도 없다)', async () => {
-    setup({ role: 'owner' });
+  test('회장/일정 관리 운영진: 삭제는 확인창 후 DELETE하고 목록에서 사라진다 (취소하면 아무 일도 없다)', async () => {
+    setup({ role: 'admin' });
     axios.delete.mockResolvedValueOnce({ data: { message: "'토요 정기 운동' 일정을 삭제했습니다." } });
     const sheet = await openSheet();
 
@@ -1416,39 +1450,171 @@ describe('동호회 운영 CRUD (일정 수정·삭제 / 회원 역할·내보�
     expect(screen.getByRole('status')).toHaveTextContent('일정을 삭제했습니다');
   });
 
-  test('방장: 운영진 지정/해제와 내보내기 버튼이 보이고, 확인 후 처리된다', async () => {
-    setup({ me: { ...ME, id: 1, nickname: '민수' }, role: 'owner' });
-    axios.put.mockResolvedValueOnce({ data: { message: '유나님을 운영진으로 지정했습니다.', member: { user_id: 6, role: 'manager', role_label: '운영진' } } });
+  test('회장: 회원 옆 직책 드롭다운으로 바로 직책을 부여하고, 내보내기도 할 수 있다', async () => {
+    setup({ me: { ...ME, id: 1, nickname: '민수' }, role: 'admin' });
+    axios.put.mockResolvedValueOnce({
+      data: { message: '유나님을 총무(으)로 지정했습니다.', member: { ...YUNA, custom_role_id: 12, custom_role_name: '총무', role_label: '총무' } },
+    });
     axios.delete.mockResolvedValueOnce({ data: { message: '현우님을 동호회에서 내보냈습니다.' } });
     renderApp('/clubs/1/manage');
 
     await screen.findByText('기존 회원 목록');
-    // 방장 본인 행에는 버튼 없음
+    // 회장 본인 행에는 드롭다운·내보내기 없음
+    expect(screen.queryByRole('combobox', { name: '민수 직책' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '민수 내보내기' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '현우 운영진 해제' })).toBeInTheDocument();
+    expect(await screen.findByRole('combobox', { name: '현우 직책' })).toHaveValue('11');
+    const yuna = screen.getByRole('combobox', { name: '유나 직책' });
+    expect(yuna).toHaveValue('');
+    expect(within(yuna).getAllByRole('option').map((o) => o.textContent)).toEqual(['일반 회원', '부회장', '총무']);
 
-    fireEvent.click(screen.getByRole('button', { name: '유나 운영진 지정' }));
+    fireEvent.change(yuna, { target: { value: '12' } });
     await waitFor(() =>
-      expect(axios.put).toHaveBeenCalledWith('http://localhost:5001/api/clubs/1/members/6/role', { role: 'manager' }, AUTH)
+      expect(axios.put).toHaveBeenCalledWith('http://localhost:5001/api/clubs/1/members/6/role', { custom_role_id: 12 }, AUTH)
     );
-    expect(await screen.findByRole('button', { name: '유나 운영진 해제' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('combobox', { name: '유나 직책' })).toHaveValue('12'));
+    expect(screen.getByRole('status')).toHaveTextContent('유나님을 총무(으)로 지정했습니다.');
 
     fireEvent.click(screen.getByRole('button', { name: '현우 내보내기' }));
     await waitFor(() => expect(axios.delete).toHaveBeenCalledWith('http://localhost:5001/api/clubs/1/members/3', AUTH));
-    await waitFor(() => expect(screen.queryByText('현우')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('combobox', { name: '현우 직책' })).not.toBeInTheDocument());
   });
 
-  test('운영진: 일반 회원만 내보낼 수 있고 운영진 지정 버튼은 없다', async () => {
-    setup({ me: { ...ME, id: 3, nickname: '현우' }, role: 'manager' });
+  test('부회장(회원 관리 권한): 직책 없는 회원만 내보낼 수 있고, 직책 드롭다운·직책 설정·위험 구역은 없다', async () => {
+    setup({ me: { ...ME, id: 3, nickname: '현우' }, role: 'vice' });
     renderApp('/clubs/1/manage');
     await screen.findByText('기존 회원 목록');
+    expect(screen.getByText('신규 가입 대기')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '유나 내보내기' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '민수 내보내기' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /운영진 지정|운영진 해제/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(screen.queryByText('운영진 직책 설정')).not.toBeInTheDocument();
+    expect(screen.queryByText('⚠️ 위험 구역')).not.toBeInTheDocument();
+    expect(axios.get).not.toHaveBeenCalledWith('http://localhost:5001/api/clubs/1/roles', expect.anything());
+  });
+
+  test('총무(일정 관리만): 관리 화면에 회원 목록만 보이고 가입 대기·정보 수정·내보내기는 없다', async () => {
+    setup({ me: { ...ME, id: 4, nickname: '서연' }, role: 'treasurer' });
+    renderApp('/clubs/1/manage');
+    await screen.findByText('기존 회원 목록');
+    expect(screen.getAllByText('총무').length).toBeGreaterThan(0); // 내 직책 뱃지
+    expect(screen.queryByText('신규 가입 대기')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /동호회 정보 수정/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /내보내기/ })).not.toBeInTheDocument();
+  });
+
+  test('회원 목록에는 회장·직책 뱃지가 보인다', async () => {
+    setup({ me: { ...ME, id: 1 }, role: 'admin' });
+    renderApp('/clubs/1/manage');
+    const list = await screen.findByRole('region', { name: /기존 회원 목록/ });
+    expect(within(list).getByText('회장')).toBeInTheDocument();
+    expect(within(list).getByText('부회장', { selector: 'span' })).toBeInTheDocument();
+  });
+
+  test('회장: 운영진 직책을 추가·수정·삭제한다', async () => {
+    setup({ me: { ...ME, id: 1 }, role: 'admin' });
+    axios.post.mockResolvedValueOnce({ data: { message: "'경기이사' 직책을 추가했습니다.", role: { id: 13, name: '경기이사' } } });
+    axios.put.mockResolvedValueOnce({ data: { message: "'부회장단' 직책을 수정했습니다.", role: { ...ROLES[0], name: '부회장단' } } });
+    axios.delete.mockResolvedValueOnce({ data: { message: "'총무' 직책을 삭제했습니다.", demoted: 0 } });
+    renderApp('/clubs/1/manage');
+
+    const section = await screen.findByRole('region', { name: /운영진 직책 설정/ });
+    expect(within(section).getByText('부회장')).toBeInTheDocument();
+    expect(within(section).getByText('총무')).toBeInTheDocument();
+
+    // 추가
+    fireEvent.click(within(section).getByRole('button', { name: '새 직책 추가' }));
+    const addForm = within(section).getByRole('form', { name: '직책 추가' });
+    fireEvent.change(within(addForm).getByLabelText('직책명'), { target: { value: '  경기이사 ' } });
+    fireEvent.click(within(addForm).getByLabelText('일정 관리'));
+    fireEvent.click(within(addForm).getByRole('button', { name: '직책 추가' }));
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        'http://localhost:5001/api/clubs/1/roles',
+        { name: '경기이사', can_manage_schedules: true, can_manage_members: false, can_manage_club: false },
+        AUTH
+      )
+    );
+    expect(await screen.findByRole('status')).toHaveTextContent("'경기이사' 직책을 추가했습니다.");
+
+    // 수정: 이름 변경 + 정보 수정 권한 끄기
+    fireEvent.click(within(section).getByRole('button', { name: '부회장 직책 수정' }));
+    const editForm = within(section).getByRole('form', { name: '저장' });
+    expect(within(editForm).getByLabelText('동호회 정보 수정')).toBeChecked();
+    fireEvent.change(within(editForm).getByLabelText('직책명'), { target: { value: '부회장단' } });
+    fireEvent.click(within(editForm).getByLabelText('동호회 정보 수정'));
+    fireEvent.click(within(editForm).getByRole('button', { name: '저장' }));
+    await waitFor(() =>
+      expect(axios.put).toHaveBeenCalledWith(
+        'http://localhost:5001/api/clubs/1/roles/11',
+        { name: '부회장단', can_manage_schedules: true, can_manage_members: true, can_manage_club: false },
+        AUTH
+      )
+    );
+
+    // 삭제 (확인창)
+    await waitFor(() => expect(within(section).queryByRole('form', { name: '저장' })).not.toBeInTheDocument());
+    fireEvent.click(within(section).getByRole('button', { name: '총무 직책 수정' }));
+    fireEvent.click(within(section).getByRole('button', { name: '삭제' }));
+    expect(window.confirm).toHaveBeenCalledWith("'총무' 직책을 삭제할까요?");
+    await waitFor(() => expect(axios.delete).toHaveBeenCalledWith('http://localhost:5001/api/clubs/1/roles/12', AUTH));
+  });
+
+  test('회장 위임: 회원을 고르고 확인창에서 위임하면 동호회 화면으로 이동한다', async () => {
+    setup({ me: { ...ME, id: 1, nickname: '민수' }, role: 'admin' });
+    axios.put.mockResolvedValueOnce({
+      data: { message: '현우님에게 회장을 위임했습니다. 이제 일반 회원이에요.', new_president: { user_id: 3, nickname: '현우' } },
+    });
+    renderApp('/clubs/1/manage');
+
+    const transferBtn = await screen.findByRole('button', { name: '회장 위임' });
+    expect(transferBtn).toBeDisabled();
+    const select = screen.getByRole('combobox', { name: '새 회장 선택' });
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['새 회장 선택', '현우 (부회장)', '유나']);
+    fireEvent.change(select, { target: { value: '3' } });
+    fireEvent.click(transferBtn);
+
+    const dialog = screen.getByRole('dialog', { name: '회장을 위임할까요?' });
+    expect(dialog).toHaveTextContent('현우님이 잠실 셔틀콕즈의 새 회장이 돼요.');
+    fireEvent.click(within(dialog).getByRole('button', { name: '위임하기' }));
+    await waitFor(() =>
+      expect(axios.put).toHaveBeenCalledWith('http://localhost:5001/api/clubs/1/transfer', { user_id: 3 }, AUTH)
+    );
+    expect(await screen.findByText('현우님에게 회장을 위임했습니다. 이제 일반 회원이에요.')).toBeInTheDocument();
+    expect(await screen.findByText('다가오는 일정')).toBeInTheDocument();
+  });
+
+  test('동호회 폐쇄: 이름을 정확히 입력해야 삭제 버튼이 켜지고, 폐쇄 후 내 모임으로 이동한다', async () => {
+    setup({ me: { ...ME, id: 1, nickname: '민수' }, role: 'admin' });
+    axios.delete.mockResolvedValueOnce({ data: { message: "'잠실 셔틀콕즈' 동호회를 폐쇄했습니다." } });
+    renderApp('/clubs/1/manage');
+
+    fireEvent.click(await screen.findByRole('button', { name: '폐쇄하기' }));
+    const dialog = screen.getByRole('dialog', { name: '동호회를 폐쇄할까요?' });
+    const confirmBtn = within(dialog).getByRole('button', { name: '영구 삭제' });
+    const input = within(dialog).getByLabelText('폐쇄할 동호회 이름 입력');
+    expect(confirmBtn).toBeDisabled();
+    fireEvent.change(input, { target: { value: '잠실' } });
+    expect(confirmBtn).toBeDisabled();
+    fireEvent.change(input, { target: { value: '잠실 셔틀콕즈' } });
+    expect(confirmBtn).toBeEnabled();
+
+    fireEvent.click(confirmBtn);
+    await waitFor(() => expect(axios.delete).toHaveBeenCalledWith('http://localhost:5001/api/clubs/1', AUTH));
+    expect(await screen.findByText('아직 가입한 동호회가 없어요.')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent("'잠실 셔틀콕즈' 동호회를 폐쇄했습니다.");
+  });
+
+  test('폐쇄 확인창은 취소하면 아무것도 지우지 않는다', async () => {
+    setup({ me: { ...ME, id: 1 }, role: 'admin' });
+    renderApp('/clubs/1/manage');
+    fireEvent.click(await screen.findByRole('button', { name: '폐쇄하기' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '취소' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(axios.delete).not.toHaveBeenCalled();
   });
 
   test('동호회 이름/소개 수정 폼', async () => {
-    setup({ me: { ...ME, id: 1 }, role: 'owner' });
+    setup({ me: { ...ME, id: 1 }, role: 'admin' });
     axios.put.mockResolvedValueOnce({
       data: { message: '동호회 정보를 수정했습니다.', club: { id: 1, name: '잠실 셔틀콕즈 2기', description: '토요일 오전 복식' } },
     });
@@ -1481,15 +1647,15 @@ describe('동호회 운영 CRUD (일정 수정·삭제 / 회원 역할·내보�
     expect(await screen.findByText('아직 가입한 동호회가 없어요.')).toBeInTheDocument();
   });
 
-  test('방장에게는 탈퇴 버튼 대신 탈퇴 불가 안내가 보인다', async () => {
-    setup({ role: 'owner' });
+  test('회장에게는 탈퇴 버튼 대신 위임 안내가 보인다', async () => {
+    setup({ role: 'admin' });
     renderApp('/clubs/1');
-    expect(await screen.findByText('방장은 동호회를 탈퇴할 수 없어요.')).toBeInTheDocument();
+    expect(await screen.findByText('회장은 동호회를 탈퇴할 수 없어요. 관리 화면에서 회장을 위임하면 탈퇴할 수 있어요.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '동호회 탈퇴' })).not.toBeInTheDocument();
   });
 });
 
-describe('탐색: 종목·검색 필터 + 지도/목록 전환', () => {
+describe('탐색: 풀스크린 지도 + 플로팅 검색·종목 칩 + 바텀시트', () => {
   const EXPLORE_VENUES = [
     {
       id: 1, name: '잠실 배드민턴 체육관', sport: '배드민턴', address: '서울 송파구 올림픽로 25', lat: 37.5154, lng: 127.073, club_count: 2,
@@ -1569,11 +1735,43 @@ describe('탐색: 종목·검색 필터 + 지도/목록 전환', () => {
     fireEvent.click(screen.getByRole('button', { name: '검색' }));
     expect(await screen.findByLabelText('장소명·지역·동호회명 검색')).toBeInTheDocument();
     expect(screen.getByRole('group', { name: '종목 필터' })).toBeInTheDocument();
+    // 기본은 지도 + 접힌 바텀시트: 핸들을 누르면 목록이 펼쳐진다
+    const handle = await screen.findByRole('button', { name: '주변 구장 2곳 보기' });
+    expect(handle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('list', { name: '검색 결과' })).not.toBeInTheDocument();
+    fireEvent.click(handle);
     expect(await screen.findByText('잠실 배드민턴 체육관')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '목록 접기' })).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(screen.getByRole('button', { name: '목록 접기' }));
+    await waitFor(() => expect(screen.queryByRole('list', { name: '검색 결과' })).not.toBeInTheDocument());
+  });
+
+  test('바텀시트 핸들을 위로 끌면 펼쳐지고, 아래로 끌면 접힌다', async () => {
+    // jsdom 에는 PointerEvent 가 없어 clientY 가 빠지므로 MouseEvent 기반으로 흉내 낸다
+    const OriginalPointerEvent = window.PointerEvent;
+    window.PointerEvent = class extends MouseEvent {
+      constructor(type, init = {}) {
+        super(type, init);
+        this.pointerId = init.pointerId;
+      }
+    };
+    renderApp('/explore');
+    const handle = await screen.findByRole('button', { name: '주변 구장 2곳 보기' });
+    fireEvent.pointerDown(handle, { clientY: 600, pointerId: 1 });
+    fireEvent.pointerMove(handle, { clientY: 450, pointerId: 1 });
+    fireEvent.pointerUp(handle, { clientY: 450, pointerId: 1 });
+    expect(await screen.findByRole('list', { name: '검색 결과' })).toBeInTheDocument();
+
+    const collapse = screen.getByRole('button', { name: '목록 접기' });
+    fireEvent.pointerDown(collapse, { clientY: 200, pointerId: 1 });
+    fireEvent.pointerMove(collapse, { clientY: 400, pointerId: 1 });
+    fireEvent.pointerUp(collapse, { clientY: 400, pointerId: 1 });
+    await waitFor(() => expect(screen.queryByRole('list', { name: '검색 결과' })).not.toBeInTheDocument());
+    window.PointerEvent = OriginalPointerEvent;
   });
 
   test('종목 칩과 검색어로 실시간 필터링된다 (서버에 sport/q 전달)', async () => {
-    renderApp('/explore');
+    renderApp('/explore?view=list');
     const results = await screen.findByRole('list', { name: '검색 결과' });
     expect(within(results).getAllByRole('listitem')).toHaveLength(2);
 
@@ -1587,24 +1785,25 @@ describe('탐색: 종목·검색 필터 + 지도/목록 전환', () => {
     await waitFor(() => expect(axios.get).toHaveBeenCalledWith(expect.stringContaining(`q=${encodeURIComponent('새벽콕')}`), expect.anything()));
     await waitFor(() => expect(screen.queryByText('성수 루프탑 풋살장')).not.toBeInTheDocument());
     expect(screen.getByText('잠실 배드민턴 체육관')).toBeInTheDocument();
-    expect(screen.getByText(/'새벽콕'/)).toBeInTheDocument();
+    expect(screen.getByText("'새벽콕' 검색 결과 1곳")).toBeInTheDocument();
   });
 
   test('목록 카드의 동호회 칩: 내 동호회는 상세로, 아니면 장소 메뉴판(가입/문의)으로 연결된다', async () => {
-    renderApp('/explore');
+    renderApp('/explore?view=list');
     expect(await screen.findByRole('link', { name: /잠실 셔틀콕즈/ })).toHaveAttribute('href', '/clubs/1');
     expect(screen.getByRole('link', { name: '잠실 새벽콕' })).toHaveAttribute('href', '/venues/1?club=5');
   });
 
-  test('지도 보기: 필터된 장소가 핀으로 뜨고, 핀을 누르면 요약 카드와 동호회 목록이 열린다', async () => {
+  test('진입하면 풀스크린 지도에 핀이 뜨고, 핀을 누르면 바텀시트가 장소 요약 카드로 바뀐다', async () => {
     installFakeKakaoMap();
     renderApp('/explore');
-    fireEvent.click(await screen.findByRole('button', { name: '🗺️ 지도 보기' }));
 
     const pin = await screen.findByRole('button', { name: '잠실 배드민턴 체육관 지도 핀' });
     expect(screen.getByRole('button', { name: '성수 루프탑 풋살장 지도 핀' })).toBeInTheDocument();
-    expect(mapState.bounds.points).toHaveLength(2); // 모든 핀이 보이도록 범위 맞춤
-    expect(screen.getByRole('button', { name: '📋 목록 보기' })).toBeInTheDocument();
+    // 필터가 없으면 설정한 동네(기본: 잠실) 중심 그대로, 범위는 맞추지 않는다
+    expect(mapState.map.center.getLat()).toBe(37.5133);
+    expect(mapState.bounds).toBeNull();
+    expect(screen.getByRole('button', { name: '주변 구장 2곳 보기' })).toBeInTheDocument();
 
     fireEvent.click(pin);
     const card = await screen.findByRole('region', { name: '잠실 배드민턴 체육관 요약' });
@@ -1612,16 +1811,26 @@ describe('탐색: 종목·검색 필터 + 지도/목록 전환', () => {
     expect(card).toHaveTextContent('배드민턴');
     expect(within(card).getByRole('link', { name: /잠실 셔틀콕즈.*내 동호회/ })).toHaveAttribute('href', '/clubs/1');
     expect(within(card).getByRole('link', { name: /잠실 새벽콕.*가입\/문의/ })).toHaveAttribute('href', '/venues/1?club=5');
+    expect(within(card).getByRole('link', { name: '장소 상세 보기' })).toHaveAttribute('href', '/venues/1');
     expect(pin).toHaveAttribute('aria-pressed', 'true');
 
-    // 빈 지도를 누르면 닫힘
+    // 빈 지도를 누르면 닫히고 다시 접힌 목록 시트
     act(() => mapState.listeners.click());
+    expect(screen.queryByRole('region', { name: /요약/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '주변 구장 2곳 보기' })).toBeInTheDocument();
+
+    // 목록 카드의 지도 버튼으로도 요약 카드를 열 수 있다
+    fireEvent.click(screen.getByRole('button', { name: '주변 구장 2곳 보기' }));
+    fireEvent.click(await screen.findByRole('button', { name: '성수 루프탑 풋살장 지도에서 보기' }));
+    expect(await screen.findByRole('region', { name: '성수 루프탑 풋살장 요약' })).toHaveTextContent('아직 이 장소에 동호회가 없어요.');
+    fireEvent.click(screen.getByRole('button', { name: '요약 접기' }));
     expect(screen.queryByRole('region', { name: /요약/ })).not.toBeInTheDocument();
 
     // 필터를 바꾸면 핀도 다시 그려진다
     fireEvent.click(within(screen.getByRole('group', { name: '종목 필터' })).getByRole('button', { name: /풋살/ }));
     await waitFor(() => expect(screen.queryByRole('button', { name: '잠실 배드민턴 체육관 지도 핀' })).not.toBeInTheDocument());
     expect(screen.getByRole('button', { name: '성수 루프탑 풋살장 지도 핀' })).toBeInTheDocument();
+    expect(mapState.map.center.getLat()).toBe(37.5445); // 결과가 하나면 그 장소로
   });
 
   test('요약 카드의 동호회를 누르면 장소 메뉴판으로 가서 그 동호회가 강조된다', async () => {
@@ -1638,19 +1847,19 @@ describe('탐색: 종목·검색 필터 + 지도/목록 전환', () => {
       if (url.includes('/api/venues')) return Promise.resolve({ data: EXPLORE_VENUES });
       return Promise.resolve({ data: { user: ME } });
     });
-    renderApp('/explore?view=map');
+    renderApp('/explore');
     fireEvent.click(await screen.findByRole('button', { name: '잠실 배드민턴 체육관 지도 핀' }));
     fireEvent.click(await screen.findByRole('link', { name: /잠실 새벽콕/ }));
-    expect(await screen.findByText('동호회 메뉴판 📋')).toBeInTheDocument();
-    expect(document.getElementById('club-5')).toHaveClass('ring-mint-500');
+    expect(await screen.findByText('동호회 메뉴판')).toBeInTheDocument();
+    expect(document.getElementById('club-5')).toHaveClass('ring-brand-500');
   });
 
-  test("'내 주변 보기'를 누르면 현재 위치로 지도를 이동한다", async () => {
+  test('원형 현재 위치 버튼을 누르면 현재 위치로 지도를 이동한다', async () => {
     installFakeKakaoMap();
     const getCurrentPosition = jest.fn((ok) => ok({ coords: { latitude: 37.55, longitude: 127.02 } }));
     Object.defineProperty(navigator, 'geolocation', { value: { getCurrentPosition }, configurable: true });
-    renderApp('/explore?view=map');
-    fireEvent.click(await screen.findByRole('button', { name: '📍 내 주변 보기' }));
+    renderApp('/explore');
+    fireEvent.click(await screen.findByRole('button', { name: '내 위치로 이동' }));
     expect(getCurrentPosition).toHaveBeenCalled();
     expect(mapState.map.center.getLat()).toBe(37.55);
     expect(mapState.map.level).toBe(5);
@@ -1658,9 +1867,9 @@ describe('탐색: 종목·검색 필터 + 지도/목록 전환', () => {
   });
 
   test('카카오맵을 못 불러오면 안내와 함께 목록 보기로 돌아갈 수 있다', async () => {
-    renderApp('/explore?view=map');
+    renderApp('/explore');
     expect(await screen.findByText('카카오맵을 불러오지 못했어요')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '📋 목록으로 보기' }));
+    fireEvent.click(screen.getByRole('button', { name: '목록으로 보기' }));
     expect(await screen.findByRole('list', { name: '검색 결과' })).toBeInTheDocument();
   });
 });
@@ -1778,7 +1987,7 @@ describe('마이페이지: 프로필 수정 · 비밀번호 변경 · 다가오�
     expect(axios.get).toHaveBeenCalledWith('http://localhost:5001/api/users/me/schedules', AUTH);
 
     fireEvent.click(cards[0]);
-    expect(await screen.findByText('다가오는 일정 📅')).toBeInTheDocument();
+    expect(await screen.findByText('다가오는 일정')).toBeInTheDocument();
   });
 
   test('일정이 많으면 3개만 보여주고 전체 보기 화면으로 연결된다', async () => {
@@ -1832,12 +2041,16 @@ describe('종목 DB 전환 + 관리자 종목 관리', () => {
     });
   }
 
-  test('탐색 화면의 종목 칩은 GET /api/sports 목록(순서·아이콘)대로 나온다', async () => {
+  test('탐색 화면의 종목 칩은 GET /api/sports 목록(순서)대로 나오고, 라인 아이콘을 쓴다 (새 종목은 기본 아이콘)', async () => {
     mockApi();
     renderApp('/explore');
     const group = screen.getByRole('group', { name: '종목 필터' });
-    expect(await within(group).findByRole('button', { name: '🥏 피클볼' })).toBeInTheDocument();
-    expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual(['전체', '🏸 배드민턴', '⚽ 5인 풋살', '🏀 농구', '🥏 피클볼']);
+    const pickle = await within(group).findByRole('button', { name: '피클볼' });
+    expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual(['전체', '배드민턴', '5인 풋살', '농구', '피클볼']);
+    expect(within(within(group).getByRole('button', { name: '배드민턴' })).getByTestId('sport-icon-배드민턴')).toBeInTheDocument();
+    // DB 에서 새로 추가된/이름이 바뀐 종목은 기본(Activity) 아이콘
+    expect(within(pickle).getByTestId('sport-icon-fallback')).toBeInTheDocument();
+    expect(within(within(group).getByRole('button', { name: '5인 풋살' })).getByTestId('sport-icon-fallback')).toBeInTheDocument();
     expect(within(group).queryByRole('button', { name: /배구/ })).not.toBeInTheDocument();
   });
 
@@ -1846,14 +2059,14 @@ describe('종목 DB 전환 + 관리자 종목 관리', () => {
     renderApp('/clubs/new');
     fireEvent.click(await screen.findByRole('tab', { name: /직접 등록하기/ }));
     const select = screen.getByLabelText('종목');
-    await waitFor(() => expect(within(select).getByRole('option', { name: '🥏 피클볼' })).toBeInTheDocument());
+    await waitFor(() => expect(within(select).getByRole('option', { name: '피클볼' })).toBeInTheDocument());
     expect(within(select).queryByRole('option', { name: /배구/ })).not.toBeInTheDocument();
   });
 
   test('메인 카테고리 그리드도 API 종목으로 구성되고, 종목이 많으면 전체 종목 칸이 생긴다', async () => {
     mockApi();
     renderApp();
-    expect(await screen.findByRole('button', { name: /🥏\s*피클볼/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '피클볼' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /전체 종목/ })).not.toBeInTheDocument();
   });
 
@@ -1922,5 +2135,196 @@ describe('종목 DB 전환 + 관리자 종목 관리', () => {
     await waitFor(() => expect(axios.put).toHaveBeenLastCalledWith('http://localhost:5001/api/admin/sports/4', { is_active: false }, AUTH));
     expect(window.confirm).toHaveBeenLastCalledWith(expect.stringContaining('지금 비활성화할까요?'));
     await waitFor(() => expect(screen.getByRole('switch', { name: '농구 활성 상태' })).toHaveAttribute('aria-checked', 'false'));
+  });
+});
+
+describe('동네(위치) 설정: 헤더 → 바텀시트 → 현재 위치 / 동네 검색', () => {
+  const region = (r1, r2, r3, type = 'B') => ({ region_type: type, region_1depth_name: r1, region_2depth_name: r2, region_3depth_name: r3 });
+  const ADDRESS_DOCS = {
+    역삼동: [{ address_name: '서울 강남구 역삼동', x: '127.0365', y: '37.5006', address: region('서울', '강남구', '역삼동') }],
+    신사동: [
+      { address_name: '서울 강남구 신사동', x: '127.0203', y: '37.5240', address: region('서울', '강남구', '신사동') },
+      { address_name: '서울 관악구 신사동', x: '126.9170', y: '37.4877', address: region('서울', '관악구', '신사동') },
+    ],
+    정자동: [{ address_name: '경기 성남시 분당구 정자동', x: '127.11', y: '37.36', address: region('경기', '성남시 분당구', '정자동') }],
+  };
+  const kakaoState = {};
+
+  function installFakeKakaoServices() {
+    Object.assign(kakaoState, { regionCalls: [] });
+    window.kakao = {
+      maps: {
+        load: (cb) => cb(),
+        services: {
+          Status: { OK: 'OK', ZERO_RESULT: 'ZERO_RESULT' },
+          Geocoder: class {
+            coord2RegionCode(lng, lat, cb) {
+              kakaoState.regionCalls.push([lat, lng]);
+              if (lat > 37.51) cb([region('서울특별시', '송파구', '잠실동'), region('서울특별시', '송파구', '잠실본동', 'H')], 'OK');
+              else cb([region('서울특별시', '강남구', '역삼1동', 'H'), region('서울특별시', '강남구', '역삼동')], 'OK');
+            }
+            addressSearch(query, cb) {
+              const docs = ADDRESS_DOCS[query];
+              cb(docs || [], docs ? 'OK' : 'ZERO_RESULT');
+            }
+          },
+          Places: class {
+            keywordSearch(query, cb) {
+              if (query === '잠실역') cb([{ id: '1', place_name: '잠실역 2호선', address_name: '서울 송파구 잠실동 40', x: '127.1000', y: '37.5133' }], 'OK');
+              else cb([], 'ZERO_RESULT');
+            }
+          },
+        },
+      },
+    };
+  }
+
+  const openSheet = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: /동네 설정/ }));
+    return screen.findByRole('dialog', { name: '동네 설정' });
+  };
+  const searchRegion = (sheet, q) => fireEvent.change(within(sheet).getByLabelText('동네 이름으로 검색'), { target: { value: q } });
+
+  afterEach(() => {
+    delete window.kakao;
+    delete navigator.geolocation;
+  });
+
+  test('저장된 위치가 없으면 기본 동네(송파구 잠실동)를 보여주고, 헤더를 누르면 설정 시트가 열린다', async () => {
+    renderApp();
+    expect(screen.getByRole('button', { name: /송파구 잠실동/ })).toHaveAttribute('aria-haspopup', 'dialog');
+    const sheet = await openSheet();
+    expect(within(sheet).getByText('송파구 잠실동')).toBeInTheDocument();
+    expect(within(sheet).getByRole('button', { name: '현재 위치로 설정' })).toBeInTheDocument();
+    fireEvent.click(within(sheet).getByRole('button', { name: '동네 설정 닫기' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  test('동네 이름으로 검색해 고르면 헤더가 바뀌고 새로고침해도 유지된다', async () => {
+    installFakeKakaoServices();
+    const { unmount } = renderApp();
+    const sheet = await openSheet();
+    searchRegion(sheet, '역삼동');
+    fireEvent.click(await within(sheet).findByRole('button', { name: /강남구 역삼동/ }));
+
+    expect(await screen.findByRole('button', { name: /강남구 역삼동/ })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent("'강남구 역삼동'(으)로 동네를 바꿨어요");
+    expect(JSON.parse(localStorage.getItem('wtp.location'))).toEqual({ label: '강남구 역삼동', lat: 37.5006, lng: 127.0365, source: 'search' });
+
+    // 새로고침: 메모리 캐시를 비우고 다시 그려도 localStorage 에서 복원
+    unmount();
+    resetUserLocation();
+    renderApp();
+    expect(screen.getByRole('button', { name: /강남구 역삼동/ })).toBeInTheDocument();
+  });
+
+  test('검색 후보를 여러 개 보여주고, 시 단위 지역은 일반구 + 동으로, 장소명은 좌표로 동네를 찾는다', async () => {
+    installFakeKakaoServices();
+    renderApp();
+    const sheet = await openSheet();
+
+    searchRegion(sheet, '신사동');
+    const list = await within(sheet).findByRole('list', { name: '동네 검색 결과' });
+    expect(within(list).getAllByRole('button').map((b) => b.textContent)).toEqual([
+      '강남구 신사동서울 강남구 신사동',
+      '관악구 신사동서울 관악구 신사동',
+    ]);
+
+    searchRegion(sheet, '정자동');
+    expect(await within(sheet).findByRole('button', { name: /분당구 정자동/ })).toBeInTheDocument();
+
+    searchRegion(sheet, '없는동네');
+    expect(await within(sheet).findByText("'없는동네'에 해당하는 동네를 찾지 못했어요.")).toBeInTheDocument();
+
+    // 주소 검색 결과가 없으면 장소 검색 → 고를 때 좌표로 '구 + 동'
+    searchRegion(sheet, '잠실역');
+    fireEvent.click(await within(sheet).findByRole('button', { name: /잠실역 2호선/ }));
+    expect(await screen.findByRole('status')).toHaveTextContent("'송파구 잠실동'(으)로 동네를 바꿨어요");
+    expect(kakaoState.regionCalls).toEqual([[37.5133, 127.1]]);
+  });
+
+  test("'현재 위치로 설정'은 GPS 좌표를 법정동 기준 '구 + 동'으로 바꿔 저장한다", async () => {
+    installFakeKakaoServices();
+    Object.defineProperty(navigator, 'geolocation', {
+      value: { getCurrentPosition: jest.fn((ok) => ok({ coords: { latitude: 37.5, longitude: 127.03 } })) },
+      configurable: true,
+    });
+    renderApp();
+    const sheet = await openSheet();
+    fireEvent.click(within(sheet).getByRole('button', { name: '현재 위치로 설정' }));
+
+    expect(await screen.findByRole('button', { name: /강남구 역삼동/ })).toBeInTheDocument(); // 행정동(역삼1동)이 아니라 법정동
+    expect(JSON.parse(localStorage.getItem('wtp.location'))).toMatchObject({ label: '강남구 역삼동', lat: 37.5, lng: 127.03, source: 'gps' });
+  });
+
+  test('위치 권한을 거부하면 안내 메시지를 보여주고 동네는 그대로 둔다', async () => {
+    installFakeKakaoServices();
+    Object.defineProperty(navigator, 'geolocation', {
+      value: { getCurrentPosition: jest.fn((ok, fail) => fail({ code: 1 })) },
+      configurable: true,
+    });
+    renderApp();
+    const sheet = await openSheet();
+    fireEvent.click(within(sheet).getByRole('button', { name: '현재 위치로 설정' }));
+
+    expect(await within(sheet).findByRole('alert')).toHaveTextContent('위치 권한이 꺼져 있어요');
+    expect(screen.getByRole('button', { name: /송파구 잠실동/ })).toBeInTheDocument();
+    expect(localStorage.getItem('wtp.location')).toBeNull();
+  });
+
+  test('카카오맵을 못 불러오면 동네 검색 대신 안내를 보여준다', async () => {
+    renderApp();
+    const sheet = await openSheet();
+    searchRegion(sheet, '역삼동');
+    expect(await within(sheet).findByRole('alert')).toHaveTextContent('카카오맵을 불러오지 못해');
+  });
+
+  test('메인 장소 목록은 설정한 동네에서 가까운 순으로, 거리와 함께 보여준다', async () => {
+    localStorage.setItem('wtp.location', JSON.stringify({ label: '성동구 성수동', lat: 37.5445, lng: 127.0557 }));
+    axios.get.mockImplementation((url) =>
+      Promise.resolve({
+        data: [
+          { id: 1, name: '잠실 배드민턴 체육관', sport: '배드민턴', address: '서울 송파구', lat: 37.5154, lng: 127.073, club_count: 2 },
+          { id: 3, name: '좌표 없는 체육관', sport: '농구', address: '서울', club_count: 0 },
+          { id: 2, name: '성수 루프탑 풋살장', sport: '풋살', address: '서울 성동구', lat: 37.5445, lng: 127.0557, club_count: 1 },
+        ],
+      })
+    );
+    renderApp();
+    expect(await screen.findByRole('heading', { name: '성수 루프탑 풋살장' })).toBeInTheDocument();
+    expect(screen.getByText('성동구 성수동 기준 가까운 순')).toBeInTheDocument();
+    const section = screen.getByRole('heading', { name: '내 주변 운동 장소' }).closest('section'); // eslint-disable-line testing-library/no-node-access
+    const names = within(section).getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
+    expect(names).toEqual(['성수 루프탑 풋살장', '잠실 배드민턴 체육관', '좌표 없는 체육관']);
+    expect(within(section).getByText('10m')).toBeInTheDocument();
+    expect(within(section).getByText('3.6km')).toBeInTheDocument();
+  });
+});
+
+describe('위치 헬퍼', () => {
+  const { regionLabel, formatDistance, distanceKm, withDistance } = jest.requireActual('./location/geo');
+  const r = (a, b, c) => ({ region_1depth_name: a, region_2depth_name: b, region_3depth_name: c });
+
+  test("행정구역을 '구 + 동' / '시 + 동' 라벨로", () => {
+    expect(regionLabel(r('서울특별시', '강남구', '역삼동'))).toBe('강남구 역삼동');
+    expect(regionLabel(r('경기도', '성남시 분당구', '정자동'))).toBe('분당구 정자동');
+    expect(regionLabel(r('경기도', '화성시', '반송동'))).toBe('화성시 반송동');
+    expect(regionLabel(r('경기도', '가평군', '가평읍'))).toBe('가평군 가평읍');
+    expect(regionLabel(r('세종특별자치시', '', '보람동'))).toBe('세종시 보람동');
+    expect(regionLabel(r('서울', '강남구', ''))).toBe('서울 강남구');
+    expect(regionLabel({ ...r('서울', '관악구', ''), region_3depth_h_name: '신사동' })).toBe('관악구 신사동');
+  });
+
+  test('거리 계산·표시·정렬', () => {
+    expect(distanceKm({ lat: 37.5, lng: 127 }, { lat: 37.5, lng: 127 })).toBe(0);
+    expect(distanceKm({ lat: 37.5, lng: 127 }, { lat: 37.6, lng: 127 })).toBeCloseTo(11.12, 1);
+    expect(distanceKm({ lat: 37.5, lng: 127 }, { name: '좌표 없음' })).toBeNull();
+    expect(formatDistance(0.3456)).toBe('350m');
+    expect(formatDistance(1.234)).toBe('1.2km');
+    expect(formatDistance(23.6)).toBe('24km');
+    expect(formatDistance(null)).toBe('');
+    const sorted = withDistance([{ id: 'far', lat: 38, lng: 127 }, { id: 'none' }, { id: 'near', lat: 37.51, lng: 127 }], { lat: 37.5, lng: 127 });
+    expect(sorted.map((v) => v.id)).toEqual(['near', 'far', 'none']);
   });
 });

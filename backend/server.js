@@ -30,6 +30,13 @@ const db = new sqlite3.Database(DB_PATH, sqlite3.OPEN_READWRITE, (err) => {
   }
 });
 db.run('PRAGMA foreign_keys = ON');
+// 직책 시스템(club_roles) 마이그레이션이 안 된 DB로 띄우면 모든 동호회 API가 실패하므로 미리 알려준다
+db.get("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'club_roles'", (err, row) => {
+  if (!err && !row) {
+    console.error('❌ club_roles 테이블이 없습니다. `node migrate_club_roles.js` 로 기존 DB를 마이그레이션하세요.');
+    process.exit(1);
+  }
+});
 
 // sqlite3 콜백 API를 async/await 로 쓰기 위한 헬퍼
 const dbGet = (sql, params = []) =>
@@ -437,13 +444,13 @@ app.post('/api/clubs/:clubId/join', authMiddleware, async (req, res) => {
     userId,
   ]);
   if (existing?.status === 'pending') {
-    return res.status(409).json({ error: '이미 가입 신청한 동호회입니다. 방장의 승인을 기다려주세요.', status: 'pending' });
+    return res.status(409).json({ error: '이미 가입 신청한 동호회입니다. 회장의 승인을 기다려주세요.', status: 'pending' });
   }
   if (existing?.status === 'approved') {
     return res.status(409).json({ error: '이미 가입된 동호회입니다.', status: 'approved' });
   }
   if (existing?.status === 'rejected') {
-    return res.status(409).json({ error: '가입이 거절된 동호회입니다. 방장에게 문의해 주세요.', status: 'rejected' });
+    return res.status(409).json({ error: '가입이 거절된 동호회입니다. 회장에게 문의해 주세요.', status: 'rejected' });
   }
 
   if (club.recruit_status === 'closed') {
@@ -457,7 +464,7 @@ app.post('/api/clubs/:clubId/join', authMiddleware, async (req, res) => {
     if (existing?.status === 'left') {
       // 탈퇴했던 회원의 재가입 신청: UNIQUE(club_id, user_id) 때문에 기존 행을 되살린다
       await dbRun(
-        "UPDATE club_members SET role = 'member', status = 'pending', joined_at = NULL WHERE id = ?",
+        "UPDATE club_members SET role = 'member', custom_role_id = NULL, status = 'pending', joined_at = NULL WHERE id = ?",
         [existing.id]
       );
     } else {
@@ -469,37 +476,59 @@ app.post('/api/clubs/:clubId/join', authMiddleware, async (req, res) => {
   } catch (err) {
     // 같은 요청이 동시에 두 번 들어온 경우 UNIQUE 제약 위반
     if (err.code === 'SQLITE_CONSTRAINT') {
-      return res.status(409).json({ error: '이미 가입 신청한 동호회입니다. 방장의 승인을 기다려주세요.', status: 'pending' });
+      return res.status(409).json({ error: '이미 가입 신청한 동호회입니다. 회장의 승인을 기다려주세요.', status: 'pending' });
     }
     throw err;
   }
 
   return res.status(201).json({
-    message: '가입 신청이 완료되었습니다. 방장의 승인을 기다려주세요!',
+    message: '가입 신청이 완료되었습니다. 회장의 승인을 기다려주세요!',
     membership: { club_id: clubId, user_id: userId, role: 'member', status: 'pending' },
   });
 });
 
 /* ------------------------------------------------------------------ */
-/* 동호회 회원 관리 (방장·운영진 전용)                                  */
+/* 동호회 권한: 회장(role='admin') + 회장이 만든 커스텀 직책(club_roles)   */
 /* ------------------------------------------------------------------ */
+// club_members.role 은 'admin'(회장) | 'member' 두 가지뿐이다.
+// 운영진은 role='member' + custom_role_id(club_roles) 로 표현하고, 권한은 직책의 플래그로 정한다.
+//   can_manage_schedules: 일정 생성·수정·삭제 (+ 투표 전에도 참석자 명단 열람)
+//   can_manage_members  : 가입 승인·거절, 일반 회원 내보내기
+//   can_manage_club     : 동호회 이름·소개 수정
+// 회장은 모든 권한 + 직책 관리·직책 부여·회장 위임·동호회 폐쇄(회장 전용).
 
-const MANAGER_ROLES = ['owner', 'manager'];
-const ROLE_LABEL = { owner: '방장', manager: '운영진', treasurer: '총무', member: '회원' };
+const PRESIDENT_ROLE = 'admin';
+const PRESIDENT_LABEL = '회장';
+const MEMBER_LABEL = '회원';
+const PERM_COLUMNS = {
+  schedules: 'can_manage_schedules',
+  members: 'can_manage_members',
+  club: 'can_manage_club',
+};
+// 새 동호회(및 마이그레이션된 기존 동호회)에 자동으로 만들어지는 기본 직책
+const DEFAULT_CLUB_ROLES = [
+  { name: '부회장', schedules: 1, members: 1, club: 1, sort_order: 10 },
+  { name: '총무', schedules: 1, members: 0, club: 0, sort_order: 20 },
+];
+
+/** 회장 / 직책명 / 회원 */
+const roleLabel = (role, customRoleName) =>
+  role === PRESIDENT_ROLE ? PRESIDENT_LABEL : customRoleName || MEMBER_LABEL;
 
 /**
- * 요청자가 해당 동호회를 관리할 수 있는지 확인한다.
- * - clubs.owner_id 가 본인이거나
- * - club_members 에서 승인(approved)된 owner/manager 역할이면 관리 가능
- * 반환: { club, myRole } | { error, status }
+ * 동호회 + 요청자의 회원 정보·권한을 한 번에 조회한다. 모든 동호회 API의 권한 검사는 이 함수를 거친다.
+ * 승인된 회원(또는 clubs.owner_id 인 회장)이 아니면 403.
+ * 반환: { club, isPresident, myRole, customRole, perms: { schedules, members, club }, canAccessManage }
+ *     | { status, error }
  */
-async function getManageContext(clubId, userId) {
+async function getClubContext(clubId, userId) {
   if (!Number.isInteger(clubId) || clubId <= 0) {
     return { status: 400, error: '잘못된 동호회 ID입니다.' };
   }
   const club = await dbGet(
-    `SELECT c.id, c.name, c.description, c.owner_id, c.max_members, c.recruit_status,
-            v.id AS venue_id, v.name AS venue_name, v.sport, v.status AS venue_status
+    `SELECT c.id, c.name, c.description, c.owner_id, c.max_members, c.recruit_status, c.venue_id,
+            v.name AS venue_name, v.sport, v.status AS venue_status,
+            (SELECT COUNT(*) FROM club_members a WHERE a.club_id = c.id AND a.status = 'approved') AS member_count
      FROM clubs c JOIN venues v ON v.id = c.venue_id
      WHERE c.id = ?`,
     [clubId]
@@ -507,51 +536,147 @@ async function getManageContext(clubId, userId) {
   if (!club) return { status: 404, error: '동호회를 찾을 수 없습니다.' };
 
   const me = await dbGet(
-    "SELECT role FROM club_members WHERE club_id = ? AND user_id = ? AND status = 'approved'",
+    `SELECT m.role, r.id AS custom_role_id, r.name AS custom_role_name,
+            r.can_manage_schedules, r.can_manage_members, r.can_manage_club
+     FROM club_members m
+     LEFT JOIN club_roles r ON r.id = m.custom_role_id AND r.club_id = m.club_id
+     WHERE m.club_id = ? AND m.user_id = ? AND m.status = 'approved'`,
     [clubId, userId]
   );
-  const myRole = club.owner_id === userId ? 'owner' : me?.role;
-  if (!MANAGER_ROLES.includes(myRole)) {
-    return { status: 403, error: '방장 또는 운영진만 이용할 수 있습니다.' };
-  }
-  return { club, myRole };
+  const isPresident = me?.role === PRESIDENT_ROLE || club.owner_id === userId;
+  if (!me && !isPresident) return { status: 403, error: '동호회 회원만 이용할 수 있습니다.' };
+
+  const has = (key) => isPresident || me?.[PERM_COLUMNS[key]] === 1;
+  const perms = { schedules: has('schedules'), members: has('members'), club: has('club') };
+  const customRole = !isPresident && me?.custom_role_id ? { id: me.custom_role_id, name: me.custom_role_name } : null;
+  return {
+    club,
+    isPresident,
+    myRole: isPresident ? PRESIDENT_ROLE : 'member',
+    customRole,
+    perms,
+    // 관리 화면(⚙️ 관리) 진입 가능 여부: 회장이거나 권한이 하나라도 있는 직책
+    canAccessManage: isPresident || perms.schedules || perms.members || perms.club,
+  };
 }
 
+/** 내 역할·권한을 응답에 실을 때 쓰는 공통 필드 */
+const myRoleFields = (ctx) => ({
+  my_role: ctx.myRole,
+  my_role_label: roleLabel(ctx.myRole, ctx.customRole?.name),
+  my_custom_role: ctx.customRole,
+  is_president: ctx.isPresident,
+  permissions: {
+    manage_schedules: ctx.perms.schedules,
+    manage_members: ctx.perms.members,
+    manage_club: ctx.perms.club,
+  },
+  can_access_manage: ctx.canAccessManage,
+});
+
+const FORBIDDEN_MESSAGE = {
+  schedules: '회장 또는 일정 관리 권한이 있는 운영진만 이용할 수 있습니다.',
+  members: '회장 또는 회원 관리 권한이 있는 운영진만 이용할 수 있습니다.',
+  club: '회장 또는 동호회 정보 관리 권한이 있는 운영진만 이용할 수 있습니다.',
+  president: '회장만 이용할 수 있습니다.',
+};
+
+/**
+ * getClubContext + 권한 확인. need: 'schedules' | 'members' | 'club' | 'president' | 'any'(관리 화면 진입)
+ * 반환: ctx | { status, error }
+ */
+async function getAuthorizedClubContext(clubId, userId, need) {
+  const ctx = await getClubContext(clubId, userId);
+  if (ctx.error) return ctx;
+  let ok;
+  if (need === 'president') ok = ctx.isPresident;
+  else if (need === 'any') ok = ctx.canAccessManage;
+  else ok = ctx.perms[need];
+  if (!ok) {
+    return { status: 403, error: FORBIDDEN_MESSAGE[need] || '회장 또는 운영진만 이용할 수 있습니다.' };
+  }
+  return ctx;
+}
+
+/**
+ * 여러 SQL을 하나의 트랜잭션으로 실행한다.
+ * db.serialize 안에서 BEGIN ~ 모든 문장을 한 번에 큐에 넣어 다른 요청의 쿼리가 중간에 끼어들지 않게 한다.
+ * steps: [{ sql, params?, mustChange? }]  — mustChange 인 문장이 0행이면 전체 ROLLBACK 후 TX_CONFLICT 에러
+ */
+function dbTransaction(steps) {
+  return new Promise((resolve, reject) => {
+    let failure = null;
+    const results = [];
+    db.serialize(() => {
+      db.run('BEGIN IMMEDIATE', (err) => {
+        if (err) failure = failure || err;
+      });
+      steps.forEach(({ sql, params = [], mustChange = false }, i) => {
+        db.run(sql, params, function onStep(err) {
+          if (failure) return;
+          if (err) failure = err;
+          else if (mustChange && this.changes === 0) failure = Object.assign(new Error('TX_CONFLICT'), { code: 'TX_CONFLICT', step: i });
+          else results[i] = { changes: this.changes, lastID: this.lastID };
+        });
+      });
+      db.run('SELECT 1', () => {
+        if (failure) {
+          db.run('ROLLBACK', () => reject(failure));
+        } else {
+          db.run('COMMIT', (err) => (err ? db.run('ROLLBACK', () => reject(err)) : resolve(results)));
+        }
+      });
+    });
+  });
+}
+
+const MEMBER_SELECT = `
+  SELECT m.id, m.user_id, m.role, m.status, m.created_at, m.joined_at, m.custom_role_id,
+         r.name AS custom_role_name, r.sort_order AS custom_role_order,
+         u.nickname, u.profile_image, u.bio
+  FROM club_members m
+  JOIN users u ON u.id = m.user_id
+  LEFT JOIN club_roles r ON r.id = m.custom_role_id AND r.club_id = m.club_id`;
+
+// 개인정보 보호: 다른 회원의 이메일·전화번호는 내려주지 않는다
 const memberDto = (m) => ({
   user_id: m.user_id,
   nickname: m.nickname,
   profile_image: m.profile_image,
   bio: m.bio,
   role: m.role,
-  role_label: ROLE_LABEL[m.role],
+  custom_role_id: m.role === PRESIDENT_ROLE ? null : m.custom_role_name ? m.custom_role_id : null,
+  custom_role_name: m.role === PRESIDENT_ROLE ? null : m.custom_role_name ?? null,
+  role_label: roleLabel(m.role, m.custom_role_name),
   status: m.status,
   applied_at: m.created_at, // 가입 신청일
   joined_at: m.joined_at, // 승인일
 });
 
 /**
- * GET /api/clubs/:clubId/members  (인증 + 방장·운영진)
- * 200 → { club, my_role, pending: [...], members: [...] }
- *  - pending: 가입 승인 대기자 (신청 오래된 순)
- *  - members: 승인된 회원 (방장 → 운영진 → 총무 → 회원, 가입일 순)
+ * GET /api/clubs/:clubId/members  (인증 + 회장 또는 관리 권한이 하나라도 있는 운영진)
+ * 200 → { club, my_role, my_role_label, is_president, permissions, pending: [...], members: [...] }
+ *  - pending: 가입 승인 대기자 (신청 오래된 순) — 회원 관리 권한이 없으면 빈 배열
+ *  - members: 승인된 회원 (회장 → 직책 순서 → 일반 회원, 가입일 순)
  */
 app.get('/api/clubs/:clubId/members', authMiddleware, async (req, res) => {
-  const ctx = await getManageContext(Number(req.params.clubId), req.user.id);
+  const ctx = await getAuthorizedClubContext(Number(req.params.clubId), req.user.id, 'any');
   if (ctx.error) return res.status(ctx.status).json({ error: ctx.error });
 
   const rows = await dbAll(
-    `SELECT m.user_id, m.role, m.status, m.created_at, m.joined_at,
-            u.nickname, u.profile_image, u.bio
-     FROM club_members m JOIN users u ON u.id = m.user_id
+    `${MEMBER_SELECT}
      WHERE m.club_id = ? AND m.status IN ('pending', 'approved')
-     ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'manager' THEN 1 WHEN 'treasurer' THEN 2 ELSE 3 END,
+     ORDER BY CASE WHEN m.role = 'admin' THEN 0 WHEN r.id IS NOT NULL THEN 1 ELSE 2 END,
+              r.sort_order, r.id,
               COALESCE(m.joined_at, m.created_at), m.id`,
     [ctx.club.id]
   );
-  const pending = rows
-    .filter((r) => r.status === 'pending')
-    .sort((a, b) => a.created_at.localeCompare(b.created_at))
-    .map(memberDto);
+  const pending = ctx.perms.members
+    ? rows
+        .filter((r) => r.status === 'pending')
+        .sort((a, b) => a.created_at.localeCompare(b.created_at))
+        .map(memberDto)
+    : [];
   const members = rows.filter((r) => r.status === 'approved').map(memberDto);
 
   return res.json({
@@ -567,20 +692,20 @@ app.get('/api/clubs/:clubId/members', authMiddleware, async (req, res) => {
       max_members: ctx.club.max_members,
       member_count: members.length,
     },
-    my_role: ctx.myRole,
+    ...myRoleFields(ctx),
     pending,
     members,
   });
 });
 
 /**
- * PUT /api/clubs/:clubId/members/:userId  (인증 + 방장·운영진)
+ * PUT /api/clubs/:clubId/members/:userId  (인증 + 회원 관리 권한)
  * Body: { status: 'approved' | 'rejected' }
  * 가입 대기(pending) 중인 신청만 승인/거절할 수 있다.
  * 200 → { message, member }
  */
 app.put('/api/clubs/:clubId/members/:userId', authMiddleware, async (req, res) => {
-  const ctx = await getManageContext(Number(req.params.clubId), req.user.id);
+  const ctx = await getAuthorizedClubContext(Number(req.params.clubId), req.user.id, 'members');
   if (ctx.error) return res.status(ctx.status).json({ error: ctx.error });
 
   const targetId = Number(req.params.userId);
@@ -624,11 +749,7 @@ app.put('/api/clubs/:clubId/members/:userId', authMiddleware, async (req, res) =
     return res.status(409).json({ error: '이미 처리된 가입 신청입니다.' });
   }
 
-  const updated = await dbGet(
-    `SELECT m.user_id, m.role, m.status, m.created_at, m.joined_at, u.nickname, u.profile_image, u.bio
-     FROM club_members m JOIN users u ON u.id = m.user_id WHERE m.id = ?`,
-    [target.id]
-  );
+  const updated = await dbGet(`${MEMBER_SELECT} WHERE m.id = ?`, [target.id]);
   return res.json({
     message: nextStatus === 'approved' ? '가입을 승인했습니다.' : '가입을 거절했습니다.',
     member: memberDto(updated),
@@ -638,28 +759,43 @@ app.put('/api/clubs/:clubId/members/:userId', authMiddleware, async (req, res) =
 /**
  * GET /api/me/clubs  (인증 필요)
  * 내가 가입했거나(승인), 신청 중이거나(대기), 운영 중인 동호회 목록
- * 200 → { clubs: [{ id, name, venue, my_role, my_status, can_manage, pending_count, ... }] }
+ * 200 → { clubs: [{ id, name, venue, my_role, my_role_label, my_custom_role, my_status,
+ *                    can_manage, permissions, pending_count, ... }] }
+ *  - can_manage: 관리 화면 진입 가능 (회장 또는 권한이 하나라도 있는 직책)
  */
 app.get('/api/me/clubs', authMiddleware, async (req, res) => {
   const rows = await dbAll(
     `SELECT c.id, c.name, c.recruit_status, c.max_members, c.activity_time, c.cover_image,
             v.id AS venue_id, v.name AS venue_name, v.sport, v.status AS venue_status,
-            CASE WHEN c.owner_id = ? THEN 'owner' ELSE m.role END AS my_role,
+            CASE WHEN c.owner_id = m.user_id OR m.role = 'admin' THEN 'admin' ELSE 'member' END AS my_role,
             m.status AS my_status,
+            r.id AS custom_role_id, r.name AS custom_role_name,
+            COALESCE(r.can_manage_schedules, 0) AS p_schedules,
+            COALESCE(r.can_manage_members, 0) AS p_members,
+            COALESCE(r.can_manage_club, 0) AS p_club,
             (SELECT COUNT(*) FROM club_members a WHERE a.club_id = c.id AND a.status = 'approved') AS member_count,
             (SELECT COUNT(*) FROM club_members p WHERE p.club_id = c.id AND p.status = 'pending') AS pending_count
      FROM club_members m
      JOIN clubs c ON c.id = m.club_id
      JOIN venues v ON v.id = c.venue_id
+     LEFT JOIN club_roles r ON r.id = m.custom_role_id AND r.club_id = m.club_id
      WHERE m.user_id = ? AND m.status IN ('approved', 'pending')
-     ORDER BY CASE WHEN c.owner_id = ? OR m.role = 'manager' THEN 0 ELSE 1 END,
+     ORDER BY CASE WHEN c.owner_id = m.user_id OR m.role = 'admin' THEN 0 WHEN r.id IS NOT NULL THEN 1 ELSE 2 END,
               CASE m.status WHEN 'approved' THEN 0 ELSE 1 END,
               c.name`,
-    [req.user.id, req.user.id, req.user.id]
+    [req.user.id]
   );
 
   const clubs = rows.map((c) => {
-    const canManage = c.my_status === 'approved' && MANAGER_ROLES.includes(c.my_role);
+    const approved = c.my_status === 'approved';
+    const isPresident = approved && c.my_role === PRESIDENT_ROLE;
+    const perms = {
+      manage_schedules: approved && (isPresident || c.p_schedules === 1),
+      manage_members: approved && (isPresident || c.p_members === 1),
+      manage_club: approved && (isPresident || c.p_club === 1),
+    };
+    const canManage = perms.manage_schedules || perms.manage_members || perms.manage_club;
+    const customRole = approved && !isPresident && c.custom_role_id ? { id: c.custom_role_id, name: c.custom_role_name } : null;
     return {
       id: c.id,
       name: c.name,
@@ -670,11 +806,13 @@ app.get('/api/me/clubs', authMiddleware, async (req, res) => {
       member_count: c.member_count,
       max_members: c.max_members,
       my_role: c.my_role,
-      my_role_label: ROLE_LABEL[c.my_role],
+      my_role_label: roleLabel(c.my_role, customRole?.name),
+      my_custom_role: customRole,
       my_status: c.my_status,
       can_manage: canManage,
-      // 대기 인원은 관리 권한이 있는 사람에게만 알려준다
-      pending_count: canManage ? c.pending_count : undefined,
+      permissions: perms,
+      // 대기 인원은 회원 관리 권한이 있는 사람에게만 알려준다
+      pending_count: perms.manage_members ? c.pending_count : undefined,
     };
   });
   return res.json({ clubs });
@@ -710,32 +848,6 @@ function optionalInt(value, min, max) {
   if (value === undefined || value === null || value === '') return null;
   const n = Number(value);
   return Number.isInteger(n) && n >= min && n <= max ? n : undefined;
-}
-
-/**
- * 요청자가 동호회의 승인된 회원인지 확인 (방장은 club_members 행이 없어도 허용)
- * 반환: { club, myRole, canManage } | { status, error }
- */
-async function getMemberContext(clubId, userId) {
-  if (!Number.isInteger(clubId) || clubId <= 0) {
-    return { status: 400, error: '잘못된 동호회 ID입니다.' };
-  }
-  const club = await dbGet(
-    `SELECT c.id, c.name, c.owner_id, c.max_members, c.venue_id,
-            v.name AS venue_name, v.sport, v.status AS venue_status,
-            (SELECT COUNT(*) FROM club_members a WHERE a.club_id = c.id AND a.status = 'approved') AS member_count
-     FROM clubs c JOIN venues v ON v.id = c.venue_id WHERE c.id = ?`,
-    [clubId]
-  );
-  if (!club) return { status: 404, error: '동호회를 찾을 수 없습니다.' };
-
-  const me = await dbGet(
-    "SELECT role FROM club_members WHERE club_id = ? AND user_id = ? AND status = 'approved'",
-    [clubId, userId]
-  );
-  const myRole = club.owner_id === userId ? 'owner' : me?.role;
-  if (!myRole) return { status: 403, error: '동호회 회원만 이용할 수 있습니다.' };
-  return { club, myRole, canManage: MANAGER_ROLES.includes(myRole) };
 }
 
 const SCHEDULE_SELECT = `
@@ -807,7 +919,7 @@ async function getScheduleDetail(scheduleId, userId) {
  *  - upcoming(기본): 시작 전 일정, 가까운 순 / past: 지난 일정, 최근 순 (최대 30개)
  */
 app.get('/api/clubs/:clubId/schedules', authMiddleware, async (req, res) => {
-  const ctx = await getMemberContext(Number(req.params.clubId), req.user.id);
+  const ctx = await getClubContext(Number(req.params.clubId), req.user.id);
   if (ctx.error) return res.status(ctx.status).json({ error: ctx.error });
 
   const past = req.query.scope === 'past';
@@ -831,9 +943,9 @@ app.get('/api/clubs/:clubId/schedules', authMiddleware, async (req, res) => {
       member_count: ctx.club.member_count,
       max_members: ctx.club.max_members,
     },
-    my_role: ctx.myRole,
-    my_role_label: ROLE_LABEL[ctx.myRole],
-    can_manage: ctx.canManage,
+    ...myRoleFields(ctx),
+    // 일정 생성·수정·삭제 가능 여부 (회장 또는 일정 관리 권한)
+    can_manage: ctx.perms.schedules,
     schedules: rows.map(scheduleDto),
   });
 });
@@ -880,16 +992,15 @@ async function validateScheduleInput(raw, club) {
 }
 
 /**
- * POST /api/clubs/:clubId/schedules  (인증 + 방장·운영진)
+ * POST /api/clubs/:clubId/schedules  (인증 + 회장 또는 일정 관리 권한)
  * Body: { title, start_at, end_at?, venue_id?, capacity?, fee?, rsvp_deadline?, description? }
  *   - 날짜는 'YYYY-MM-DDTHH:MM' (input[type=datetime-local] 형식) 또는 'YYYY-MM-DD HH:MM'
  *   - venue_id 생략 시 동호회 기본 장소
  * 201 → { message, schedule }
  */
 app.post('/api/clubs/:clubId/schedules', authMiddleware, async (req, res) => {
-  const ctx = await getMemberContext(Number(req.params.clubId), req.user.id);
+  const ctx = await getAuthorizedClubContext(Number(req.params.clubId), req.user.id, 'schedules');
   if (ctx.error) return res.status(ctx.status).json({ error: ctx.error });
-  if (!ctx.canManage) return res.status(403).json({ error: '방장 또는 운영진만 일정을 만들 수 있습니다.' });
 
   const parsed = await validateScheduleInput(req.body, ctx.club);
   if (parsed.error) return res.status(400).json({ error: parsed.error });
@@ -916,7 +1027,7 @@ app.get('/api/schedules/:scheduleId', authMiddleware, async (req, res) => {
   const base = await dbGet('SELECT club_id FROM schedules WHERE id = ?', [scheduleId]);
   if (!base) return res.status(404).json({ error: '일정을 찾을 수 없습니다.' });
 
-  const ctx = await getMemberContext(base.club_id, req.user.id);
+  const ctx = await getClubContext(base.club_id, req.user.id);
   if (ctx.error) return res.status(ctx.status).json({ error: ctx.error });
 
   return res.json({ schedule: await getScheduleDetail(scheduleId, req.user.id) });
@@ -950,7 +1061,7 @@ app.post('/api/schedules/:scheduleId/rsvp', authMiddleware, async (req, res) => 
   );
   if (!schedule) return res.status(404).json({ error: '일정을 찾을 수 없습니다.' });
 
-  const ctx = await getMemberContext(schedule.club_id, req.user.id);
+  const ctx = await getClubContext(schedule.club_id, req.user.id);
   if (ctx.error) return res.status(ctx.status).json({ error: ctx.error });
 
   if (schedule.is_started === 1) return res.status(409).json({ error: '이미 시작했거나 지난 일정입니다.' });
@@ -1017,7 +1128,7 @@ const messageDto = (m) => ({
  * 200 → { room_id, club: { id, name, member_count }, messages: [...], has_more }
  */
 app.get('/api/clubs/:clubId/chat/messages', authMiddleware, async (req, res) => {
-  const ctx = await getMemberContext(Number(req.params.clubId), req.user.id);
+  const ctx = await getClubContext(Number(req.params.clubId), req.user.id);
   if (ctx.error) return res.status(ctx.status).json({ error: ctx.error });
 
   const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
@@ -1049,7 +1160,19 @@ app.get('/api/clubs/:clubId/chat/messages', authMiddleware, async (req, res) => 
 /* 동호회 개설 — 로그인한 누구나                                         */
 /* ------------------------------------------------------------------ */
 
-const MAX_OWNED_CLUBS = 10; // 한 사람이 방장으로 운영할 수 있는 동호회 수 (도배 방지)
+/** 기본 직책(부회장·총무) 생성 — 동호회 개설 시 */
+async function createDefaultClubRoles(clubId) {
+  for (const r of DEFAULT_CLUB_ROLES) {
+    // eslint-disable-next-line no-await-in-loop
+    await dbRun(
+      `INSERT OR IGNORE INTO club_roles (club_id, name, can_manage_schedules, can_manage_members, can_manage_club, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [clubId, r.name, r.schedules, r.members, r.club, r.sort_order]
+    );
+  }
+}
+
+const MAX_OWNED_CLUBS = 10; // 한 사람이 회장으로 운영할 수 있는 동호회 수 (도배 방지)
 
 /**
  * POST /api/clubs  (인증 필요)
@@ -1060,7 +1183,8 @@ const MAX_OWNED_CLUBS = 10; // 한 사람이 방장으로 운영할 수 있는 �
  * - new_venue 가 오면 venues 에 status='pending' 으로 먼저 저장하고 그 장소로 동호회를 개설한다.
  *   (같은 이름의 장소가 근처에 이미 승인돼 있으면 409 + existing_venue 로 알려주고,
  *    승인 대기 중인 같은 장소가 있으면 새로 만들지 않고 그 장소를 사용한다)
- * - 개설자는 club_members 에 role='owner'(방장), status='approved' 로 즉시 등록되고 단체 채팅방도 만들어진다.
+ * - 개설자는 club_members 에 role='admin'(회장), status='approved' 로 즉시 등록되고,
+ *   기본 직책(부회장·총무)과 단체 채팅방도 함께 만들어진다.
  * 201 → { message, club: { id, name, venue_id, venue_name, venue_status, ... } }
  */
 app.post('/api/clubs', authMiddleware, async (req, res) => {
@@ -1134,7 +1258,7 @@ app.post('/api/clubs', authMiddleware, async (req, res) => {
     return res.status(409).json({ error: '같은 장소에 같은 이름의 동호회가 이미 있어요.' });
   }
 
-  // --- 동호회 + 방장 + 채팅방 ---
+  // --- 동호회 + 회장 + 기본 직책 + 채팅방 ---
   let clubId = null;
   try {
     clubId = (
@@ -1145,11 +1269,12 @@ app.post('/api/clubs', authMiddleware, async (req, res) => {
         [venue.id, req.user.id, name, description, isPublic, maxMembers, monthlyFee ?? 0, skillLevel, activityTime]
       )
     ).lastID;
-    // 개설자 = 방장으로 즉시 가입 승인
+    // 개설자 = 회장으로 즉시 가입 승인
     await dbRun(
-      "INSERT INTO club_members (club_id, user_id, role, status, joined_at) VALUES (?, ?, 'owner', 'approved', CURRENT_TIMESTAMP)",
+      "INSERT INTO club_members (club_id, user_id, role, status, joined_at) VALUES (?, ?, 'admin', 'approved', CURRENT_TIMESTAMP)",
       [clubId, req.user.id]
     );
+    await createDefaultClubRoles(clubId);
     const roomId = await getClubRoomId(clubId);
     await dbRun(
       "INSERT INTO messages (room_id, sender_id, content, type, created_at) VALUES (?, ?, ?, 'system', datetime('now', 'localtime'))",
@@ -1178,7 +1303,7 @@ app.post('/api/clubs', authMiddleware, async (req, res) => {
       is_public: club.is_public === 1,
       venue_name: venue.name,
       venue_status: venue.status,
-      my_role: 'owner',
+      my_role: PRESIDENT_ROLE,
     },
   });
 });
@@ -1300,7 +1425,7 @@ app.get('/api/users/me/schedules', authMiddleware, async (req, res) => {
 /* 동호회 운영 CRUD: 일정 수정·삭제 / 회원 역할·내보내기 / 정보 수정 / 탈퇴 */
 /* ------------------------------------------------------------------ */
 
-/** 일정 + 그 동호회에 대한 내 권한 (방장·운영진만 통과) */
+/** 일정 + 그 동호회에 대한 내 권한 (회장 또는 일정 관리 권한만 통과) */
 async function getScheduleManageContext(scheduleIdRaw, userId) {
   const scheduleId = idParamPlain(scheduleIdRaw);
   if (!scheduleId) return { status: 400, error: '잘못된 일정 ID입니다.' };
@@ -1309,9 +1434,8 @@ async function getScheduleManageContext(scheduleIdRaw, userId) {
     [scheduleId]
   );
   if (!schedule) return { status: 404, error: '일정을 찾을 수 없습니다.' };
-  const ctx = await getMemberContext(schedule.club_id, userId);
+  const ctx = await getAuthorizedClubContext(schedule.club_id, userId, 'schedules');
   if (ctx.error) return ctx;
-  if (!ctx.canManage) return { status: 403, error: '방장 또는 운영진만 일정을 수정·삭제할 수 있습니다.' };
   return { ...ctx, schedule };
 }
 
@@ -1332,7 +1456,7 @@ async function cleanupDepartedMember(clubId, userId) {
 }
 
 /**
- * PUT /api/schedules/:scheduleId  (방장·운영진)
+ * PUT /api/schedules/:scheduleId  (회장 또는 일정 관리 권한)
  * Body: 일정 생성과 동일 { title, start_at, end_at?, venue_id?, capacity?, fee?, rsvp_deadline?, description? }
  * 이미 시작한 일정은 수정 불가. 정원은 현재 참석 인원보다 적게 줄일 수 없다.
  * 200 → { message, schedule }
@@ -1365,7 +1489,7 @@ app.put('/api/schedules/:scheduleId', authMiddleware, async (req, res) => {
 });
 
 /**
- * DELETE /api/schedules/:scheduleId  (방장·운영진) — 참석 투표(rsvps)도 함께 삭제
+ * DELETE /api/schedules/:scheduleId  (회장 또는 일정 관리 권한) — 참석 투표(rsvps)도 함께 삭제
  */
 app.delete('/api/schedules/:scheduleId', authMiddleware, async (req, res) => {
   const ctx = await getScheduleManageContext(req.params.scheduleId, req.user.id);
@@ -1378,53 +1502,61 @@ app.delete('/api/schedules/:scheduleId', authMiddleware, async (req, res) => {
 
 /** 회원 관리 대상(승인된 회원) 조회 */
 async function getApprovedMember(clubId, userId) {
-  return dbGet(
-    `SELECT m.id, m.user_id, m.role, u.nickname
-     FROM club_members m JOIN users u ON u.id = m.user_id
-     WHERE m.club_id = ? AND m.user_id = ? AND m.status = 'approved'`,
-    [clubId, userId]
-  );
+  return dbGet(`${MEMBER_SELECT} WHERE m.club_id = ? AND m.user_id = ? AND m.status = 'approved'`, [clubId, userId]);
 }
 
+/** 대상이 회장인지 (role='admin' 또는 clubs.owner_id) */
+const isPresidentMember = (ctx, target) => target.role === PRESIDENT_ROLE || target.user_id === ctx.club.owner_id;
+
 /**
- * PUT /api/clubs/:clubId/members/:userId/role  (방장만)
- * Body: { role: 'manager' | 'member' }  — 운영진 지정/해제
+ * PUT /api/clubs/:clubId/members/:userId/role  (회장 전용) — 회원에게 직책 부여/변경/해제
+ * Body: { custom_role_id: number | null }   — null 이면 일반 회원
+ * 200 → { message, member }
  */
 app.put('/api/clubs/:clubId/members/:userId/role', authMiddleware, async (req, res) => {
-  const ctx = await getManageContext(Number(req.params.clubId), req.user.id);
-  if (ctx.error) return res.status(ctx.status).json({ error: ctx.error });
-  if (ctx.myRole !== 'owner') return res.status(403).json({ error: '운영진 지정·해제는 방장만 할 수 있습니다.' });
+  const ctx = await getAuthorizedClubContext(Number(req.params.clubId), req.user.id, 'president');
+  if (ctx.error) return res.status(ctx.status).json({ error: ctx.status === 403 ? '직책 부여·변경은 회장만 할 수 있습니다.' : ctx.error });
 
   const targetId = idParamPlain(req.params.userId);
-  const role = req.body?.role;
   if (!targetId) return res.status(400).json({ error: '잘못된 회원 ID입니다.' });
-  if (!['manager', 'member'].includes(role)) {
-    return res.status(400).json({ error: "role은 'manager' 또는 'member'만 가능합니다." });
+  const b = req.body || {};
+  if (!Object.prototype.hasOwnProperty.call(b, 'custom_role_id')) {
+    return res.status(400).json({ error: 'custom_role_id(직책 ID, 일반 회원은 null)를 보내 주세요.' });
   }
-  const target = await getApprovedMember(ctx.club.id, targetId);
-  if (!target) return res.status(404).json({ error: '동호회 회원을 찾을 수 없습니다.' });
-  if (target.role === 'owner' || targetId === ctx.club.owner_id) {
-    return res.status(400).json({ error: '방장의 역할은 바꿀 수 없습니다.' });
-  }
-  if (target.role === role) {
-    return res.json({ message: '이미 같은 역할입니다.', member: { user_id: targetId, role, role_label: ROLE_LABEL[role] } });
+  let roleId = null;
+  if (b.custom_role_id !== null && b.custom_role_id !== '') {
+    roleId = idParamPlain(b.custom_role_id);
+    if (!roleId) return res.status(400).json({ error: '잘못된 직책 ID입니다.' });
   }
 
-  await dbRun('UPDATE club_members SET role = ? WHERE id = ?', [role, target.id]);
+  const target = await getApprovedMember(ctx.club.id, targetId);
+  if (!target) return res.status(404).json({ error: '동호회 회원을 찾을 수 없습니다.' });
+  if (isPresidentMember(ctx, target)) {
+    return res.status(400).json({ error: '회장의 직책은 바꿀 수 없습니다. 회장을 넘기려면 회장 위임을 이용해 주세요.' });
+  }
+
+  let role = null;
+  if (roleId) {
+    role = await dbGet('SELECT id, name FROM club_roles WHERE id = ? AND club_id = ?', [roleId, ctx.club.id]);
+    if (!role) return res.status(404).json({ error: '이 동호회에 없는 직책입니다.' });
+  }
+
+  await dbRun("UPDATE club_members SET custom_role_id = ? WHERE id = ? AND role = 'member'", [roleId, target.id]);
+  const updated = await dbGet(`${MEMBER_SELECT} WHERE m.id = ?`, [target.id]);
   return res.json({
-    message: role === 'manager' ? `${target.nickname}님을 운영진으로 지정했습니다.` : `${target.nickname}님의 운영진 권한을 해제했습니다.`,
-    member: { user_id: targetId, role, role_label: ROLE_LABEL[role] },
+    message: role ? `${target.nickname}님을 ${role.name}(으)로 지정했습니다.` : `${target.nickname}님을 일반 회원으로 변경했습니다.`,
+    member: memberDto(updated),
   });
 });
 
 /**
- * DELETE /api/clubs/:clubId/members/:userId  (방장·운영진) — 회원 내보내기
- * - 방장: 방장을 제외한 모든 회원
- * - 운영진: 일반 회원(member)만
+ * DELETE /api/clubs/:clubId/members/:userId  (회장 또는 회원 관리 권한) — 회원 내보내기
+ * - 회장: 회장(본인)을 제외한 모든 회원
+ * - 회원 관리 권한이 있는 운영진: 직책이 없는 일반 회원만
  * 내보낸 회원은 status='rejected' 가 되어 다시 가입 신청할 수 없다.
  */
 app.delete('/api/clubs/:clubId/members/:userId', authMiddleware, async (req, res) => {
-  const ctx = await getManageContext(Number(req.params.clubId), req.user.id);
+  const ctx = await getAuthorizedClubContext(Number(req.params.clubId), req.user.id, 'members');
   if (ctx.error) return res.status(ctx.status).json({ error: ctx.error });
 
   const targetId = idParamPlain(req.params.userId);
@@ -1433,24 +1565,27 @@ app.delete('/api/clubs/:clubId/members/:userId', authMiddleware, async (req, res
 
   const target = await getApprovedMember(ctx.club.id, targetId);
   if (!target) return res.status(404).json({ error: '동호회 회원을 찾을 수 없습니다.' });
-  if (target.role === 'owner' || targetId === ctx.club.owner_id) {
-    return res.status(403).json({ error: '방장은 내보낼 수 없습니다.' });
+  if (isPresidentMember(ctx, target)) {
+    return res.status(403).json({ error: '회장은 내보낼 수 없습니다.' });
   }
-  if (ctx.myRole === 'manager' && target.role !== 'member') {
-    return res.status(403).json({ error: '운영진은 일반 회원만 내보낼 수 있습니다.' });
+  if (!ctx.isPresident && target.custom_role_name) {
+    return res.status(403).json({ error: '운영진은 직책이 없는 일반 회원만 내보낼 수 있습니다.' });
   }
 
-  await dbRun("UPDATE club_members SET status = 'rejected', role = 'member', joined_at = NULL WHERE id = ?", [target.id]);
+  await dbRun(
+    "UPDATE club_members SET status = 'rejected', role = 'member', custom_role_id = NULL, joined_at = NULL WHERE id = ?",
+    [target.id]
+  );
   await cleanupDepartedMember(ctx.club.id, targetId);
   return res.json({ message: `${target.nickname}님을 동호회에서 내보냈습니다.` });
 });
 
 /**
- * PUT /api/clubs/:clubId  (방장·운영진) — 동호회 이름 / 한 줄 소개 수정
+ * PUT /api/clubs/:clubId  (회장 또는 동호회 정보 관리 권한) — 동호회 이름 / 한 줄 소개 수정
  * Body: { name?, description? }
  */
 app.put('/api/clubs/:clubId', authMiddleware, async (req, res) => {
-  const ctx = await getManageContext(Number(req.params.clubId), req.user.id);
+  const ctx = await getAuthorizedClubContext(Number(req.params.clubId), req.user.id, 'club');
   if (ctx.error) return res.status(ctx.status).json({ error: ctx.error });
 
   const b = req.body || {};
@@ -1474,22 +1609,264 @@ app.put('/api/clubs/:clubId', authMiddleware, async (req, res) => {
 
 /**
  * DELETE /api/clubs/:clubId/leave  (승인된 회원 본인) — 동호회 탈퇴
- * 방장은 탈퇴할 수 없다. 탈퇴한 회원은 status='left' 가 되며 나중에 다시 가입 신청할 수 있다.
+ * 회장은 탈퇴할 수 없다(먼저 회장 위임). 탈퇴한 회원은 status='left' 가 되며 나중에 다시 가입 신청할 수 있다.
  */
 app.delete('/api/clubs/:clubId/leave', authMiddleware, async (req, res) => {
-  const ctx = await getMemberContext(Number(req.params.clubId), req.user.id);
+  const ctx = await getClubContext(Number(req.params.clubId), req.user.id);
   if (ctx.error) return res.status(ctx.status).json({ error: ctx.error });
-  if (ctx.myRole === 'owner') {
+  if (ctx.isPresident) {
     return res.status(409).json({
-      error: '방장은 동호회를 탈퇴할 수 없어요. 동호회를 정리하려면 서비스 관리자에게 문의해 주세요.',
+      error: '회장은 동호회를 탈퇴할 수 없어요. 다른 회원에게 회장을 위임한 뒤 탈퇴하거나, 동호회를 폐쇄해 주세요.',
     });
   }
   await dbRun(
-    "UPDATE club_members SET status = 'left', role = 'member', joined_at = NULL WHERE club_id = ? AND user_id = ?",
+    "UPDATE club_members SET status = 'left', role = 'member', custom_role_id = NULL, joined_at = NULL WHERE club_id = ? AND user_id = ?",
     [ctx.club.id, req.user.id]
   );
   await cleanupDepartedMember(ctx.club.id, req.user.id);
   return res.json({ message: `'${ctx.club.name}'에서 탈퇴했습니다.` });
+});
+
+/* ------------------------------------------------------------------ */
+/* 회장 전용: 회장 위임 / 동호회 폐쇄 / 운영진 직책 관리                 */
+/* ------------------------------------------------------------------ */
+
+/**
+ * PUT /api/clubs/:clubId/transfer  (회장 전용) — 회장 위임
+ * Body: { user_id }  — 위임받을 승인된 회원
+ * 대상: role='admin', custom_role_id=NULL / 기존 회장: role='member', custom_role_id=NULL / clubs.owner_id 변경
+ * 세 변경은 하나의 트랜잭션으로 처리된다.
+ * 200 → { message, new_president: { user_id, nickname } }
+ */
+app.put('/api/clubs/:clubId/transfer', authMiddleware, async (req, res) => {
+  const ctx = await getAuthorizedClubContext(Number(req.params.clubId), req.user.id, 'president');
+  if (ctx.error) return res.status(ctx.status).json({ error: ctx.status === 403 ? '회장 위임은 회장만 할 수 있습니다.' : ctx.error });
+
+  const targetId = idParamPlain(req.body?.user_id);
+  if (!targetId) return res.status(400).json({ error: '회장을 넘겨받을 회원을 선택해 주세요.' });
+  if (targetId === req.user.id) return res.status(400).json({ error: '본인에게는 위임할 수 없어요.' });
+
+  const target = await getApprovedMember(ctx.club.id, targetId);
+  if (!target) return res.status(404).json({ error: '승인된 동호회 회원에게만 위임할 수 있습니다.' });
+
+  const { cnt } = await dbGet('SELECT COUNT(*) AS cnt FROM clubs WHERE owner_id = ?', [targetId]);
+  if (cnt >= MAX_OWNED_CLUBS) {
+    return res.status(409).json({ error: `${target.nickname}님은 이미 동호회 ${MAX_OWNED_CLUBS}개의 회장이라 더 위임받을 수 없어요.` });
+  }
+
+  try {
+    await dbTransaction([
+      {
+        sql: "UPDATE club_members SET role = 'admin', custom_role_id = NULL WHERE club_id = ? AND user_id = ? AND status = 'approved'",
+        params: [ctx.club.id, targetId],
+        mustChange: true,
+      },
+      {
+        sql: "UPDATE club_members SET role = 'member', custom_role_id = NULL WHERE club_id = ? AND user_id = ?",
+        params: [ctx.club.id, req.user.id],
+      },
+      // 다른 요청이 먼저 위임했다면 owner_id 가 이미 바뀌어 0행 → 전체 취소
+      { sql: 'UPDATE clubs SET owner_id = ? WHERE id = ? AND owner_id = ?', params: [targetId, ctx.club.id, ctx.club.owner_id], mustChange: true },
+    ]);
+  } catch (err) {
+    if (err.code === 'TX_CONFLICT') {
+      return res.status(409).json({ error: '회원 상태가 바뀌어 위임하지 못했어요. 새로고침 후 다시 시도해 주세요.' });
+    }
+    throw err;
+  }
+
+  return res.json({
+    message: `${target.nickname}님에게 회장을 위임했습니다. 이제 일반 회원이에요.`,
+    new_president: { user_id: targetId, nickname: target.nickname },
+  });
+});
+
+/**
+ * DELETE /api/clubs/:clubId  (회장 전용) — 동호회 폐쇄
+ * 일정·참석 투표·회비 장부·채팅(메시지·방)·멤버·직책을 지우고 동호회를 삭제한다 (하나의 트랜잭션).
+ * 200 → { message }
+ */
+app.delete('/api/clubs/:clubId', authMiddleware, async (req, res) => {
+  const ctx = await getAuthorizedClubContext(Number(req.params.clubId), req.user.id, 'president');
+  if (ctx.error) return res.status(ctx.status).json({ error: ctx.status === 403 ? '동호회 폐쇄는 회장만 할 수 있습니다.' : ctx.error });
+  const id = ctx.club.id;
+
+  // FK CASCADE 에만 기대지 않고 자식 테이블부터 명시적으로 지운다
+  await dbTransaction([
+    { sql: 'DELETE FROM rsvps WHERE schedule_id IN (SELECT id FROM schedules WHERE club_id = ?)', params: [id] },
+    { sql: 'DELETE FROM schedules WHERE club_id = ?', params: [id] },
+    { sql: 'DELETE FROM ledgers WHERE club_id = ?', params: [id] },
+    { sql: "DELETE FROM messages WHERE room_id IN (SELECT id FROM chat_rooms WHERE type = 'club' AND club_id = ?)", params: [id] },
+    { sql: 'DELETE FROM chat_rooms WHERE club_id = ?', params: [id] },
+    { sql: 'DELETE FROM club_members WHERE club_id = ?', params: [id] },
+    { sql: 'DELETE FROM club_roles WHERE club_id = ?', params: [id] },
+    { sql: 'DELETE FROM clubs WHERE id = ?', params: [id], mustChange: true },
+  ]);
+  // 채팅방에 접속해 있던 소켓들을 방에서 내보낸다
+  io.in(chatRoomName(id)).socketsLeave(chatRoomName(id));
+  return res.json({ message: `'${ctx.club.name}' 동호회를 폐쇄했습니다.` });
+});
+
+const ROLE_NAME_MAX = 20;
+const MAX_CLUB_ROLES = 20;
+
+const clubRoleDto = (r) => ({
+  id: r.id,
+  name: r.name,
+  can_manage_schedules: r.can_manage_schedules === 1,
+  can_manage_members: r.can_manage_members === 1,
+  can_manage_club: r.can_manage_club === 1,
+  sort_order: r.sort_order,
+  member_count: r.member_count ?? 0,
+});
+
+const CLUB_ROLE_SELECT = `
+  SELECT r.id, r.name, r.can_manage_schedules, r.can_manage_members, r.can_manage_club, r.sort_order,
+         (SELECT COUNT(*) FROM club_members m
+           WHERE m.custom_role_id = r.id AND m.club_id = r.club_id AND m.status = 'approved') AS member_count
+  FROM club_roles r`;
+
+/** 직책 입력 검증 (보낸 필드만, requireName 이면 이름 필수). 반환: { data } | { error } */
+function parseClubRoleInput(b, { requireName = false } = {}) {
+  const has = (k) => Object.prototype.hasOwnProperty.call(b || {}, k);
+  const data = {};
+  if (requireName || has('name')) {
+    const name = String(b?.name ?? '').replace(/\s+/g, ' ').trim();
+    if (!name || name.length > ROLE_NAME_MAX) return { error: `직책명은 1~${ROLE_NAME_MAX}자로 입력해 주세요.` };
+    if (['회장', '회원', '일반 회원'].includes(name)) return { error: `'${name}'은(는) 직책명으로 쓸 수 없어요.` };
+    data.name = name;
+  }
+  for (const col of Object.values(PERM_COLUMNS)) {
+    if (has(col)) {
+      if (typeof b[col] !== 'boolean') return { error: `${col} 은 true/false 로 보내 주세요.` };
+      data[col] = b[col] ? 1 : 0;
+    }
+  }
+  if (has('sort_order') && b.sort_order !== '' && b.sort_order != null) {
+    const n = Number(b.sort_order);
+    if (!Number.isInteger(n) || n < 0 || n > 100000) return { error: '순서는 0 이상의 정수로 입력해 주세요.' };
+    data.sort_order = n;
+  }
+  return { data };
+}
+
+/** GET /api/clubs/:clubId/roles  (회장 전용) → { roles: [...] } (순서대로) */
+app.get('/api/clubs/:clubId/roles', authMiddleware, async (req, res) => {
+  const ctx = await getAuthorizedClubContext(Number(req.params.clubId), req.user.id, 'president');
+  if (ctx.error) return res.status(ctx.status).json({ error: ctx.error });
+  const rows = await dbAll(`${CLUB_ROLE_SELECT} WHERE r.club_id = ? ORDER BY r.sort_order, r.id`, [ctx.club.id]);
+  return res.json({ roles: rows.map(clubRoleDto) });
+});
+
+/**
+ * POST /api/clubs/:clubId/roles  (회장 전용)
+ * Body: { name, can_manage_schedules?, can_manage_members?, can_manage_club?, sort_order? }  (권한 생략 시 false)
+ * 201 → { message, role }
+ */
+app.post('/api/clubs/:clubId/roles', authMiddleware, async (req, res) => {
+  const ctx = await getAuthorizedClubContext(Number(req.params.clubId), req.user.id, 'president');
+  if (ctx.error) return res.status(ctx.status).json({ error: ctx.error });
+  const parsed = parseClubRoleInput(req.body, { requireName: true });
+  if (parsed.error) return res.status(400).json({ error: parsed.error });
+  const d = parsed.data;
+
+  const { cnt, maxOrder } = await dbGet(
+    'SELECT COUNT(*) AS cnt, MAX(sort_order) AS maxOrder FROM club_roles WHERE club_id = ?',
+    [ctx.club.id]
+  );
+  if (cnt >= MAX_CLUB_ROLES) return res.status(409).json({ error: `직책은 최대 ${MAX_CLUB_ROLES}개까지 만들 수 있어요.` });
+  if (await dbGet('SELECT id FROM club_roles WHERE club_id = ? AND name = ?', [ctx.club.id, d.name])) {
+    return res.status(409).json({ error: `'${d.name}' 직책이 이미 있어요.` });
+  }
+
+  let lastID;
+  try {
+    ({ lastID } = await dbRun(
+      `INSERT INTO club_roles (club_id, name, can_manage_schedules, can_manage_members, can_manage_club, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        ctx.club.id,
+        d.name,
+        d.can_manage_schedules ?? 0,
+        d.can_manage_members ?? 0,
+        d.can_manage_club ?? 0,
+        d.sort_order ?? (maxOrder || 0) + 10,
+      ]
+    ));
+  } catch (err) {
+    if (err.code === 'SQLITE_CONSTRAINT') return res.status(409).json({ error: `'${d.name}' 직책이 이미 있어요.` });
+    throw err;
+  }
+  const row = await dbGet(`${CLUB_ROLE_SELECT} WHERE r.id = ?`, [lastID]);
+  return res.status(201).json({ message: `'${d.name}' 직책을 추가했습니다.`, role: clubRoleDto(row) });
+});
+
+/** 이 동호회의 직책인지 확인 */
+async function getClubRole(clubId, roleIdRaw) {
+  const roleId = idParamPlain(roleIdRaw);
+  if (!roleId) return { status: 400, error: '잘못된 직책 ID입니다.' };
+  const role = await dbGet(`${CLUB_ROLE_SELECT} WHERE r.id = ? AND r.club_id = ?`, [roleId, clubId]);
+  if (!role) return { status: 404, error: '직책을 찾을 수 없습니다.' };
+  return { role };
+}
+
+/**
+ * PUT /api/clubs/:clubId/roles/:roleId  (회장 전용)
+ * Body (모두 선택): { name, can_manage_schedules, can_manage_members, can_manage_club, sort_order }
+ * 200 → { message, role }
+ */
+app.put('/api/clubs/:clubId/roles/:roleId', authMiddleware, async (req, res) => {
+  const ctx = await getAuthorizedClubContext(Number(req.params.clubId), req.user.id, 'president');
+  if (ctx.error) return res.status(ctx.status).json({ error: ctx.error });
+  const found = await getClubRole(ctx.club.id, req.params.roleId);
+  if (found.error) return res.status(found.status).json({ error: found.error });
+
+  const parsed = parseClubRoleInput(req.body);
+  if (parsed.error) return res.status(400).json({ error: parsed.error });
+  const d = parsed.data;
+  const keys = Object.keys(d);
+  if (keys.length === 0) return res.status(400).json({ error: '수정할 내용이 없습니다.' });
+  if (d.name && d.name !== found.role.name) {
+    if (await dbGet('SELECT id FROM club_roles WHERE club_id = ? AND name = ? AND id <> ?', [ctx.club.id, d.name, found.role.id])) {
+      return res.status(409).json({ error: `'${d.name}' 직책이 이미 있어요.` });
+    }
+  }
+
+  try {
+    await dbRun(`UPDATE club_roles SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, [
+      ...keys.map((k) => d[k]),
+      found.role.id,
+    ]);
+  } catch (err) {
+    if (err.code === 'SQLITE_CONSTRAINT') return res.status(409).json({ error: `'${d.name}' 직책이 이미 있어요.` });
+    throw err;
+  }
+  const row = await dbGet(`${CLUB_ROLE_SELECT} WHERE r.id = ?`, [found.role.id]);
+  return res.json({ message: `'${row.name}' 직책을 수정했습니다.`, role: clubRoleDto(row) });
+});
+
+/**
+ * DELETE /api/clubs/:clubId/roles/:roleId  (회장 전용)
+ * 이 직책을 맡고 있던 회원은 일반 회원(custom_role_id = NULL)으로 바뀐다.
+ * 200 → { message, demoted }  (일반 회원으로 바뀐 인원)
+ */
+app.delete('/api/clubs/:clubId/roles/:roleId', authMiddleware, async (req, res) => {
+  const ctx = await getAuthorizedClubContext(Number(req.params.clubId), req.user.id, 'president');
+  if (ctx.error) return res.status(ctx.status).json({ error: ctx.error });
+  const found = await getClubRole(ctx.club.id, req.params.roleId);
+  if (found.error) return res.status(found.status).json({ error: found.error });
+
+  const [demoted] = await dbTransaction([
+    { sql: 'UPDATE club_members SET custom_role_id = NULL WHERE club_id = ? AND custom_role_id = ?', params: [ctx.club.id, found.role.id] },
+    { sql: 'DELETE FROM club_roles WHERE id = ? AND club_id = ?', params: [found.role.id, ctx.club.id] },
+  ]);
+  const n = found.role.member_count;
+  return res.json({
+    message: n > 0
+      ? `'${found.role.name}' 직책을 삭제했습니다. 이 직책이던 ${n}명은 일반 회원이 되었어요.`
+      : `'${found.role.name}' 직책을 삭제했습니다.`,
+    demoted: demoted.changes,
+  });
 });
 
 /* ------------------------------------------------------------------ */
@@ -1962,7 +2339,7 @@ io.on('connection', (socket) => {
   socket.on('chat:join', async (payload, ack) => {
     try {
       const clubId = Number(payload?.clubId);
-      const ctx = await getMemberContext(clubId, socket.user.id);
+      const ctx = await getClubContext(clubId, socket.user.id);
       if (ctx.error) return reply(ack, { ok: false, error: ctx.error, status: ctx.status });
       const roomId = await getClubRoomId(clubId);
       socket.join(chatRoomName(clubId));
@@ -1996,7 +2373,7 @@ io.on('connection', (socket) => {
       sentAt.push(now);
 
       // 입장 후 탈퇴·강퇴됐을 수 있으니 보낼 때마다 다시 확인
-      const ctx = await getMemberContext(clubId, socket.user.id);
+      const ctx = await getClubContext(clubId, socket.user.id);
       if (ctx.error) {
         socket.leave(chatRoomName(clubId));
         return reply(ack, { ok: false, error: ctx.error, status: ctx.status });

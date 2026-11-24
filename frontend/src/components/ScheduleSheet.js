@@ -1,11 +1,13 @@
+import { AlarmClock, Pencil, Trash2, Users, Wallet } from 'lucide-react';
 import Avatar from './Avatar';
+import Badge from './Badge';
 import { ClockIcon, PinIcon } from './Icons';
 import { RESPONSE_META, statusBadge } from './ScheduleCard';
 import { formatDate, formatTimeRange, parseLocal, formatTime, won } from '../utils/datetime';
 
 const VOTE_ORDER = ['attend', 'maybe', 'absent'];
 const VOTE_ACTIVE = {
-  attend: 'bg-mint-500 text-white border-mint-500 shadow-md',
+  attend: 'bg-brand-500 text-white border-brand-500 shadow-md',
   maybe: 'bg-amber-400 text-white border-amber-400 shadow-md',
   absent: 'bg-gray-700 text-white border-gray-700 shadow-md',
 };
@@ -45,34 +47,38 @@ export default function ScheduleSheet({ schedule: s, loading, voting, canSeeList
   return (
     <div>
       <div className="flex items-center justify-between gap-2">
-        <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${badge.className}`}>{badge.text}</span>
-        {/* 방장·운영진 전용 */}
+        <Badge icon={badge.icon} className={badge.className}>
+          {badge.text}
+        </Badge>
+        {/* 회장·일정 관리 운영진 전용 */}
         {canManage && (
           <div className="flex gap-1.5">
             {s.close_reason !== 'started' && (
               <button
                 type="button"
                 onClick={() => onEdit(s)}
-                className="px-3 py-1 rounded-full border border-gray-200 text-xs font-bold text-gray-600 hover:bg-gray-50"
+                className="inline-flex items-center gap-1 h-8 px-3 rounded-lg border border-gray-200 text-xs font-semibold text-gray-700 hover:bg-gray-50"
               >
+                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
                 수정
               </button>
             )}
             <button
               type="button"
               onClick={() => onDelete(s)}
-              className="px-3 py-1 rounded-full border border-red-200 text-xs font-bold text-red-500 hover:bg-red-50"
+              className="inline-flex items-center gap-1 h-8 px-3 rounded-lg border border-red-200 text-xs font-semibold text-red-500 hover:bg-red-50"
             >
+              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
               삭제
             </button>
           </div>
         )}
       </div>
-      <h2 id="schedule-sheet-title" className="mt-2 text-xl font-black text-gray-900">
+      <h2 id="schedule-sheet-title" className="mt-2 text-xl font-bold text-gray-900">
         {s.title}
       </h2>
 
-      <div className="mt-4 p-4 rounded-2xl bg-gray-50 space-y-2">
+      <div className="mt-4 p-4 rounded-2xl bg-gray-50 border border-gray-100 space-y-2.5">
         <InfoLine icon={<ClockIcon className="w-4 h-4" />}>
           <b className="text-gray-900">{formatDate(s.start_at)}</b> {formatTimeRange(s.start_at, s.end_at)}
         </InfoLine>
@@ -80,10 +86,10 @@ export default function ScheduleSheet({ schedule: s, loading, voting, canSeeList
           <b className="text-gray-900">{s.venue?.name || '장소 미정'}</b>
           {s.venue?.address && <span className="block text-xs text-gray-400">{s.venue.address}</span>}
         </InfoLine>
-        <InfoLine icon="💰">참가비 {won(s.fee)}</InfoLine>
-        <InfoLine icon="👥">정원 {s.capacity ? `${s.capacity}명` : '제한 없음'}</InfoLine>
+        <InfoLine icon={<Wallet className="w-4 h-4" aria-hidden="true" />}>참가비 {won(s.fee)}</InfoLine>
+        <InfoLine icon={<Users className="w-4 h-4" aria-hidden="true" />}>정원 {s.capacity ? `${s.capacity}명` : '제한 없음'}</InfoLine>
         {deadline && (
-          <InfoLine icon="⏰">
+          <InfoLine icon={<AlarmClock className="w-4 h-4" aria-hidden="true" />}>
             투표 마감 {formatDate(s.rsvp_deadline)} {formatTime(deadline)}
           </InfoLine>
         )}
@@ -91,7 +97,7 @@ export default function ScheduleSheet({ schedule: s, loading, voting, canSeeList
       </div>
 
       {/* 투표 */}
-      <h3 className="mt-6 text-[15px] font-black text-gray-900">참석 여부를 알려주세요</h3>
+      <h3 className="mt-6 text-[15px] font-bold text-gray-900">참석 여부를 알려주세요</h3>
       <div className="mt-3 grid grid-cols-3 gap-2">
         {VOTE_ORDER.map((key) => {
           const meta = RESPONSE_META[key];
@@ -104,11 +110,11 @@ export default function ScheduleSheet({ schedule: s, loading, voting, canSeeList
               disabled={disabled}
               onClick={() => !active && onVote(key)}
               aria-pressed={active}
-              className={`h-20 rounded-2xl border-2 flex flex-col items-center justify-center gap-1 font-bold text-sm transition
+              className={`h-20 rounded-xl border flex flex-col items-center justify-center gap-1 font-semibold text-sm transition
                 ${active ? VOTE_ACTIVE[key] : 'bg-white text-gray-700 border-gray-200 enabled:hover:border-gray-300'}
                 enabled:active:scale-95 disabled:opacity-40`}
             >
-              <span className="text-2xl" aria-hidden>{meta.emoji}</span>
+              <meta.icon className="w-6 h-6" aria-hidden="true" />
               {meta.label}
               <span className={`text-[11px] font-medium ${active ? 'text-white/80' : 'text-gray-400'}`}>
                 {s.counts[key]}명
@@ -121,8 +127,8 @@ export default function ScheduleSheet({ schedule: s, loading, voting, canSeeList
 
       {/* 참석자 명단 */}
       <div className="mt-6">
-        <h3 className="text-[15px] font-black text-gray-900">
-          참석자 <span className="text-mint-600">{s.counts.attend}</span>
+        <h3 className="text-[15px] font-bold text-gray-900">
+          참석자 <span className="text-brand-600">{s.counts.attend}</span>
           {s.capacity ? <span className="text-gray-400 font-bold"> / {s.capacity}</span> : null}
         </h3>
         {!showList ? (
@@ -136,9 +142,9 @@ export default function ScheduleSheet({ schedule: s, loading, voting, canSeeList
         ) : (
           <ul className="mt-3 flex flex-wrap gap-2" aria-label="참석자 목록">
             {s.attendees.attend.map((p) => (
-              <li key={p.user_id} className="flex items-center gap-1.5 pl-1 pr-3 py-1 rounded-full bg-mint-50">
+              <li key={p.user_id} className="flex items-center gap-1.5 pl-1 pr-3 py-1 rounded-full bg-brand-50">
                 <Avatar src={p.profile_image} name={p.nickname} size="w-7 h-7 text-xs" />
-                <span className="text-sm font-bold text-mint-700">{p.nickname}</span>
+                <span className="text-sm font-bold text-brand-600">{p.nickname}</span>
               </li>
             ))}
           </ul>

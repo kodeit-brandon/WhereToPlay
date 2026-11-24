@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { House, LocateFixed, MapPin, MapPinOff } from 'lucide-react';
 
 // 기본 지도 중심: 잠실역 부근
 export const DEFAULT_CENTER = { lat: 37.5133, lng: 127.1001 };
@@ -199,7 +200,7 @@ export default function LocationPicker({ onChange, onAddress, onPlaceSelect, sea
   if (status === 'unavailable') {
     return (
       <div className={`flex flex-col items-center justify-center bg-gray-100 text-center px-6 ${className}`} role="note">
-        <p className="text-4xl" aria-hidden>🗺️</p>
+        <MapPinOff className="w-9 h-9 text-gray-300" strokeWidth={1.6} aria-hidden="true" />
         <p className="mt-3 text-sm font-bold text-gray-700">카카오맵을 불러오지 못했어요</p>
         <p className="mt-1 text-xs text-gray-500">
           frontend/.env.local 의 REACT_APP_KAKAO_MAP_KEY 와 카카오 개발자 콘솔의 도메인 등록을 확인해 주세요.
@@ -229,7 +230,7 @@ export default function LocationPicker({ onChange, onAddress, onPlaceSelect, sea
               placeholder="주소 또는 장소명 검색 (예: 잠실종합운동장)"
               aria-label="주소 또는 장소명 검색"
               disabled={status !== 'ready'}
-              className="flex-1 min-w-0 h-11 px-4 rounded-xl bg-gray-100 text-[14px] text-gray-900 placeholder-gray-400 outline-none focus:ring-2 focus:ring-mint-500/40"
+              className="flex-1 min-w-0 h-11 px-4 rounded-xl bg-gray-100 text-[14px] text-gray-900 placeholder-gray-400 outline-none focus:ring-2 focus:ring-brand-500/40"
             />
             <button
               type="button"
@@ -255,15 +256,20 @@ export default function LocationPicker({ onChange, onAddress, onPlaceSelect, sea
                     <button
                       type="button"
                       onClick={() => selectResult(r)}
-                      className="w-full text-left px-4 py-3 hover:bg-mint-50 active:bg-mint-50 border-b border-gray-50 last:border-0"
+                      className="w-full text-left px-4 py-3 hover:bg-brand-50 active:bg-brand-50 border-b border-gray-50 last:border-0"
                     >
                       <span className="flex items-center gap-1.5">
-                        <span aria-hidden>{r.kind === 'place' ? '📍' : '🏠'}</span>
+                        {r.kind === 'place' ? (
+                          <MapPin className="w-4 h-4 shrink-0 text-brand-500" aria-hidden="true" />
+                        ) : (
+                          <House className="w-4 h-4 shrink-0 text-gray-400" aria-hidden="true" />
+                        )}
                         <span className="font-bold text-[14px] text-gray-900 truncate">{r.name || r.address}</span>
                         {r.category && <span className="shrink-0 text-[11px] text-gray-400">{r.category}</span>}
                       </span>
                       {r.name && <span className="block mt-0.5 pl-6 text-xs text-gray-500 truncate">{r.address}</span>}
                       {r.subAddress && <span className="block pl-6 text-[11px] text-gray-400 truncate">지번 {r.subAddress}</span>}
+                      <span className="sr-only">{r.kind === 'place' ? ' (장소)' : ' (주소)'}</span>
                     </button>
                   </li>
                 ))
@@ -285,9 +291,10 @@ export default function LocationPicker({ onChange, onAddress, onPlaceSelect, sea
               type="button"
               onClick={goToMyLocation}
               disabled={locating}
-              className="absolute bottom-3 right-3 z-10 px-3 h-10 rounded-full bg-white shadow-md text-sm font-bold text-gray-700 active:scale-95 transition disabled:opacity-60"
+              className="absolute bottom-3 right-3 z-10 inline-flex items-center gap-1.5 px-3 h-10 rounded-full bg-white shadow-float text-sm font-semibold text-gray-700 hover:text-brand-500 active:scale-95 transition disabled:opacity-60"
             >
-              {locating ? '찾는 중…' : '📍 내 위치'}
+              <LocateFixed className="w-4 h-4" aria-hidden="true" />
+              {locating ? '찾는 중…' : '내 위치'}
             </button>
           </>
         )}

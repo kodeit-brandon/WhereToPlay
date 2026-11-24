@@ -1,27 +1,31 @@
 import { useEffect, useState } from 'react';
+import { Hourglass, MapPinned, Trophy, UsersRound } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { AdminPageHeader, formatAdminDate } from './AdminLayout';
 import { useAdmin } from './AdminContext';
 import { fetchAdminVenues } from '../api/admin';
-import { sportEmoji } from '../components/VenueList';
+import { SportIconTile } from '../components/SportIcon';
 
-function StatCard({ icon, label, value, sub, highlight, to }) {
+function StatCard({ icon: Icon, label, value, sub, highlight, to }) {
   const body = (
     <>
       <div className="flex items-center justify-between">
-        <span className={`text-sm font-bold ${highlight ? 'text-amber-800' : 'text-gray-500'}`}>{label}</span>
-        <span className="text-2xl" aria-hidden>
-          {icon}
+        <span className={`text-sm font-semibold ${highlight ? 'text-amber-800' : 'text-gray-500'}`}>{label}</span>
+        <span
+          className={`w-10 h-10 rounded-xl flex items-center justify-center ${highlight ? 'bg-amber-100 text-amber-600' : 'bg-brand-50 text-brand-500'}`}
+          aria-hidden
+        >
+          <Icon className="w-5 h-5" />
         </span>
       </div>
-      <p className={`mt-3 text-4xl font-black ${highlight ? 'text-amber-600' : 'text-gray-900'}`}>
+      <p className={`mt-3 text-4xl font-bold ${highlight ? 'text-amber-600' : 'text-gray-900'}`}>
         {value ?? '–'}
       </p>
       {sub && <p className={`mt-1 text-xs ${highlight ? 'text-amber-700' : 'text-gray-400'}`}>{sub}</p>}
     </>
   );
   const cls = `block p-6 rounded-2xl shadow-card transition ${
-    highlight ? 'bg-amber-50 ring-2 ring-amber-300 hover:ring-amber-400' : 'bg-white hover:shadow-md'
+    highlight ? 'bg-amber-50 ring-2 ring-amber-300 hover:ring-amber-400' : 'bg-white hover:shadow-float'
   }`;
   return to ? (
     <Link to={to} className={cls} aria-label={`${label} ${value ?? ''}`}>
@@ -50,17 +54,17 @@ export default function AdminDashboard() {
       <AdminPageHeader title="대시보드" description="서비스 전체 현황을 한눈에 확인하세요." />
 
       <section className="grid grid-cols-2 xl:grid-cols-4 gap-5">
-        <StatCard icon="👥" label="전체 회원" value={stats?.users} to="/admin/users" />
-        <StatCard icon="🏸" label="전체 동호회" value={stats?.clubs} to="/admin/clubs" />
+        <StatCard icon={UsersRound} label="전체 회원" value={stats?.users} to="/admin/users" />
+        <StatCard icon={Trophy} label="전체 동호회" value={stats?.clubs} to="/admin/clubs" />
         <StatCard
-          icon="📍"
+          icon={MapPinned}
           label="전체 장소"
           value={stats?.venues.total}
           sub={stats && `승인 ${stats.venues.approved} · 반려 ${stats.venues.rejected}`}
           to="/admin/venues?status=all"
         />
         <StatCard
-          icon="⏳"
+          icon={Hourglass}
           label="승인 대기 장소"
           value={stats?.venues.pending}
           sub={pendingCount > 0 ? '검수가 필요해요 →' : '모두 처리했어요 ✨'}
@@ -71,8 +75,8 @@ export default function AdminDashboard() {
 
       <section className="mt-8 bg-white rounded-2xl shadow-card">
         <div className="px-6 py-4 flex items-center justify-between border-b border-gray-100">
-          <h2 className="text-lg font-black">최근 승인 대기 장소</h2>
-          <Link to="/admin/venues?status=pending" className="text-sm font-bold text-mint-600 hover:underline">
+          <h2 className="text-lg font-bold">최근 승인 대기 장소</h2>
+          <Link to="/admin/venues?status=pending" className="text-sm font-bold text-brand-600 hover:underline">
             전체 보기 →
           </Link>
         </div>
@@ -92,9 +96,7 @@ export default function AdminDashboard() {
                   to={`/admin/venues?status=pending&id=${v.id}`}
                   className="flex items-center gap-4 px-6 py-4 hover:bg-gray-50 transition"
                 >
-                  <span className="w-10 h-10 rounded-xl bg-amber-50 flex items-center justify-center text-xl" aria-hidden>
-                    {sportEmoji(v.sport)}
-                  </span>
+                  <SportIconTile name={v.sport} className="w-10 h-10 rounded-xl" iconClassName="w-5 h-5" />
                   <span className="flex-1 min-w-0">
                     <span className="block font-bold truncate">{v.name}</span>
                     <span className="block text-xs text-gray-500 truncate">{v.address}</span>
@@ -104,7 +106,7 @@ export default function AdminDashboard() {
                     <span className="block text-gray-400">{formatAdminDate(v.created_at)}</span>
                   </span>
                   <span className="text-xs font-bold text-gray-400 shrink-0">동호회 {v.club_count}</span>
-                  <span className="text-sm font-bold text-mint-600 shrink-0">검수하기 →</span>
+                  <span className="text-sm font-bold text-brand-600 shrink-0">검수하기 →</span>
                 </Link>
               </li>
             ))}

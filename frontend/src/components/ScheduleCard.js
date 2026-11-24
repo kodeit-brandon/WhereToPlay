@@ -1,18 +1,20 @@
+import { CircleCheck, CircleHelp, CircleX, Flame, Lock } from 'lucide-react';
+import Badge from './Badge';
 import { ClockIcon, PinIcon } from './Icons';
 import { dDay, formatDate, formatTimeRange, parseLocal, weekday, won } from '../utils/datetime';
 
 export const RESPONSE_META = {
-  attend: { label: '참석', emoji: '🙆', chip: 'bg-mint-50 text-mint-700' },
-  maybe: { label: '미정', emoji: '🤔', chip: 'bg-amber-50 text-amber-700' },
-  absent: { label: '불참', emoji: '🙅', chip: 'bg-gray-100 text-gray-500' },
+  attend: { label: '참석', icon: CircleCheck, chip: 'bg-brand-50 text-brand-600' },
+  maybe: { label: '미정', icon: CircleHelp, chip: 'bg-amber-50 text-amber-700' },
+  absent: { label: '불참', icon: CircleX, chip: 'bg-gray-100 text-gray-500' },
 };
 
 /** 마감 상태 → 뱃지 */
 export function statusBadge(s) {
   if (s.close_reason === 'started') return { text: '종료', className: 'bg-gray-100 text-gray-500' };
-  if (s.close_reason === 'deadline') return { text: '🔒 투표 마감', className: 'bg-gray-100 text-gray-500' };
-  if (s.close_reason === 'full') return { text: '🔥 정원 마감', className: 'bg-red-50 text-red-500' };
-  return { text: '모집중', className: 'bg-mint-50 text-mint-700' };
+  if (s.close_reason === 'deadline') return { text: '투표 마감', icon: Lock, className: 'bg-gray-100 text-gray-500' };
+  if (s.close_reason === 'full') return { text: '정원 마감', icon: Flame, className: 'bg-red-50 text-red-500' };
+  return { text: '모집중', className: 'bg-brand-50 text-brand-600' };
 }
 
 export default function ScheduleCard({ schedule: s, onClick }) {
@@ -29,30 +31,34 @@ export default function ScheduleCard({ schedule: s, onClick }) {
         type="button"
         onClick={() => onClick(s)}
         aria-label={`${s.title} ${formatDate(s.start_at)}`}
-        className={`w-full text-left flex gap-3 p-4 bg-white rounded-2xl shadow-card transition active:scale-[0.99]
+        className={`w-full text-left flex gap-3 p-4 bg-white rounded-2xl shadow-card transition hover:shadow-float active:scale-[0.99]
           ${ended ? 'opacity-70' : ''}`}
       >
         {/* 날짜 타일 */}
         <div
-          className={`w-16 shrink-0 rounded-2xl py-2 flex flex-col items-center justify-center
-            ${dd === 'D-DAY' ? 'bg-red-500 text-white' : ended ? 'bg-gray-100 text-gray-500' : 'bg-mint-50 text-mint-700'}`}
+          className={`w-16 shrink-0 rounded-xl py-2 flex flex-col items-center justify-center
+            ${dd === 'D-DAY' ? 'bg-red-500 text-white' : ended ? 'bg-gray-100 text-gray-500' : 'bg-brand-50 text-brand-600'}`}
         >
           <span className="text-[11px] font-bold">{start ? `${start.getMonth() + 1}월` : ''}</span>
-          <span className="text-2xl font-black leading-tight">{start?.getDate()}</span>
+          <span className="text-2xl font-bold leading-tight">{start?.getDate()}</span>
           <span className="text-[11px] font-bold">{start ? `${weekday(start)}요일` : ''}</span>
         </div>
 
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5 flex-wrap">
-            <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${badge.className}`}>{badge.text}</span>
-            {!ended && <span className="text-[11px] font-bold text-gray-400">{dd}</span>}
+            <Badge icon={badge.icon} className={badge.className}>
+              {badge.text}
+            </Badge>
+            {!ended && <span className="text-[11px] font-semibold text-gray-400">{dd}</span>}
             {my && (
-              <span className={`ml-auto text-[11px] font-bold px-2 py-0.5 rounded-full ${my.chip}`}>
-                {my.emoji} 내 응답: {my.label}
+              <span className="ml-auto">
+                <Badge icon={my.icon} className={my.chip}>
+                  내 응답: {my.label}
+                </Badge>
               </span>
             )}
           </div>
-          <h3 className="mt-1 font-black text-gray-900 truncate">{s.title}</h3>
+          <h3 className="mt-1 font-bold text-gray-900 truncate">{s.title}</h3>
           <p className="mt-1 flex items-center gap-1 text-xs text-gray-500">
             <ClockIcon /> {formatTimeRange(s.start_at, s.end_at)}
             <span className="text-gray-300">·</span> {won(s.fee)}
@@ -66,15 +72,15 @@ export default function ScheduleCard({ schedule: s, onClick }) {
           <div className="mt-2.5">
             <div className="flex items-center justify-between text-xs">
               <span className="text-gray-500">참석 확정</span>
-              <span className="font-black text-gray-900">
-                <span className={s.close_reason === 'full' ? 'text-red-500' : 'text-mint-600'}>{s.counts.attend}</span>
+              <span className="font-bold text-gray-900">
+                <span className={s.close_reason === 'full' ? 'text-red-500' : 'text-brand-600'}>{s.counts.attend}</span>
                 {s.capacity ? ` / ${s.capacity}명` : '명'}
               </span>
             </div>
             {ratio !== null && (
               <div className="mt-1 h-1.5 rounded-full bg-gray-100 overflow-hidden">
                 <div
-                  className={`h-full rounded-full ${s.close_reason === 'full' ? 'bg-red-400' : 'bg-mint-500'}`}
+                  className={`h-full rounded-full ${s.close_reason === 'full' ? 'bg-red-400' : 'bg-brand-500'}`}
                   style={{ width: `${ratio}%` }}
                 />
               </div>

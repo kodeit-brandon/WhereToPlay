@@ -1,18 +1,24 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { ChevronDown, Lock, Pencil } from 'lucide-react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
 import Avatar from '../components/Avatar';
-import { sportEmoji } from '../components/VenueList';
-import { changeMemberRole, fetchClubMembers, removeMember, updateClub, updateMemberStatus } from '../api/clubs';
+import ClubRolesSection from '../components/ClubRolesSection';
+import ClubDangerZone from '../components/ClubDangerZone';
+import {
+  changeMemberRole,
+  deleteClub,
+  fetchClubMembers,
+  fetchClubRoles,
+  removeMember,
+  transferPresident,
+  updateClub,
+  updateMemberStatus,
+} from '../api/clubs';
 import { errorMessage } from '../api/auth';
 import { useAuth } from '../auth/AuthContext';
-
-const ROLE_BADGE = {
-  owner: 'bg-amber-100 text-amber-700',
-  manager: 'bg-violet-100 text-violet-700',
-  treasurer: 'bg-sky-100 text-sky-700',
-  member: 'bg-gray-100 text-gray-600',
-};
+import { PRESIDENT_ROLE, roleBadgeClass } from '../utils/clubRoles';
+import { SportIconTile } from '../components/SportIcon';
 
 function formatDate(value) {
   if (!value) return '-';
@@ -36,7 +42,7 @@ function PendingRow({ member, busy, onApprove, onReject }) {
           disabled={busy}
           onClick={() => onReject(member)}
           aria-label={`${member.nickname} 거절`}
-          className="px-3 py-2 rounded-full bg-gray-100 text-gray-600 text-sm font-bold transition enabled:active:scale-95 disabled:opacity-50"
+          className="h-9 px-3.5 rounded-xl bg-gray-100 text-gray-700 text-sm font-semibold hover:bg-gray-200 transition enabled:active:scale-95 disabled:opacity-50"
         >
           거절
         </button>
@@ -45,7 +51,7 @@ function PendingRow({ member, busy, onApprove, onReject }) {
           disabled={busy}
           onClick={() => onApprove(member)}
           aria-label={`${member.nickname} 승인`}
-          className="px-3 py-2 rounded-full bg-mint-500 text-white text-sm font-bold shadow-sm transition enabled:active:scale-95 disabled:opacity-50"
+          className="h-9 px-3.5 rounded-xl bg-brand-500 text-white text-sm font-semibold hover:bg-brand-600 transition enabled:active:scale-95 disabled:opacity-50"
         >
           승인
         </button>
@@ -55,41 +61,52 @@ function PendingRow({ member, busy, onApprove, onReject }) {
 }
 
 /**
- * 기존 회원 한 줄. 권한에 따라 버튼이 달라진다.
- * - 방장: (방장·본인 제외) 운영진 지정/해제 + 내보내기
- * - 운영진: 일반 회원만 내보내기
+ * 기존 회원 한 줄. 권한에 따라 컨트롤이 달라진다.
+ * - 회장: (회장·본인 제외) 직책 드롭다운 + 내보내기
+ * - 회원 관리 권한이 있는 운영진: 직책 없는 일반 회원만 내보내기
  */
-function MemberRow({ member, myRole, myId, busy, onToggleManager, onKick }) {
+function MemberRow({ member, myId, isPresident, canManageMembers, roles, busy, onChangeRole, onKick }) {
   const isSelf = member.user_id === myId;
-  const isOwner = member.role === 'owner';
-  const canChangeRole = myRole === 'owner' && !isOwner && !isSelf;
-  const canKick = !isOwner && !isSelf && (myRole === 'owner' || (myRole === 'manager' && member.role === 'member'));
+  const isTargetPresident = member.role === PRESIDENT_ROLE;
+  const canChangeRole = isPresident && !isTargetPresident && !isSelf;
+  const canKick =
+    canManageMembers && !isTargetPresident && !isSelf && (isPresident || !member.custom_role_name);
+  const hasBadge = isTargetPresident || member.custom_role_name;
 
   return (
     <li className="flex items-center gap-3 px-4 py-3">
       <Avatar src={member.profile_image} name={member.nickname} size="w-10 h-10 text-sm" />
       <div className="flex-1 min-w-0">
-        <p className="font-bold text-gray-900 truncate">
-          {member.nickname}
-          {isSelf && <span className="ml-1 text-xs font-bold text-mint-600">(나)</span>}
+        <p className="flex items-center gap-1.5 min-w-0">
+          <span className="font-bold text-gray-900 truncate">{member.nickname}</span>
+          {isSelf && <span className="shrink-0 text-xs font-bold text-brand-600">(나)</span>}
+          {hasBadge && (
+            <span
+              className={`shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-md ${roleBadgeClass(member.role, member.custom_role_name)}`}
+            >
+              {member.role_label}
+            </span>
+          )}
         </p>
         <p className="text-xs text-gray-400">가입 {formatDate(member.joined_at)}</p>
       </div>
-      <span className={`shrink-0 text-[11px] font-bold px-2 py-0.5 rounded-full ${ROLE_BADGE[member.role] || ROLE_BADGE.member}`}>
-        {member.role_label}
-      </span>
       {(canChangeRole || canKick) && (
-        <div className="flex gap-1 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           {canChangeRole && (
-            <button
-              type="button"
+            <select
+              value={member.custom_role_id ?? ''}
               disabled={busy}
-              onClick={() => onToggleManager(member)}
-              aria-label={`${member.nickname} ${member.role === 'manager' ? '운영진 해제' : '운영진 지정'}`}
-              className="px-2.5 py-1.5 rounded-full border border-violet-200 text-[11px] font-bold text-violet-700 hover:bg-violet-50 disabled:opacity-50"
+              onChange={(e) => onChangeRole(member, e.target.value === '' ? null : Number(e.target.value))}
+              aria-label={`${member.nickname} 직책`}
+              className="max-w-[112px] h-8 pl-2 pr-1 rounded-lg border border-gray-200 bg-white text-xs font-semibold text-gray-700 outline-none focus:border-brand-500 disabled:opacity-50"
             >
-              {member.role === 'manager' ? '운영진 해제' : '운영진 지정'}
-            </button>
+              <option value="">일반 회원</option>
+              {roles.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
           )}
           {canKick && (
             <button
@@ -97,7 +114,7 @@ function MemberRow({ member, myRole, myId, busy, onToggleManager, onKick }) {
               disabled={busy}
               onClick={() => onKick(member)}
               aria-label={`${member.nickname} 내보내기`}
-              className="px-2.5 py-1.5 rounded-full border border-red-200 text-[11px] font-bold text-red-500 hover:bg-red-50 disabled:opacity-50"
+              className="h-8 px-2.5 rounded-lg border border-red-200 text-xs font-semibold text-red-500 hover:bg-red-50 disabled:opacity-50"
             >
               내보내기
             </button>
@@ -137,7 +154,7 @@ function ClubInfoForm({ club, onSaved }) {
   };
 
   const field =
-    'w-full px-4 py-3 rounded-xl bg-gray-50 text-[15px] text-gray-900 border-2 border-transparent outline-none focus:border-mint-500';
+    'w-full h-12 px-4 rounded-xl bg-white text-[15px] text-gray-900 border border-gray-200 outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10';
 
   return (
     <section className="mx-4 mt-3 bg-white rounded-2xl shadow-card overflow-hidden">
@@ -147,10 +164,11 @@ function ClubInfoForm({ club, onSaved }) {
         aria-expanded={open}
         className="w-full flex items-center justify-between px-4 py-3.5 text-sm font-bold text-gray-700"
       >
-        <span>✏️ 동호회 정보 수정</span>
-        <span className="text-gray-400" aria-hidden>
-          {open ? '▲' : '▼'}
+        <span className="flex items-center gap-2">
+          <Pencil className="w-4 h-4 text-gray-400" aria-hidden="true" />
+          동호회 정보 수정
         </span>
+        <ChevronDown className={`w-4 h-4 text-gray-400 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
       </button>
       {open && (
         <form onSubmit={save} className="px-4 pb-4 space-y-3" aria-label="동호회 정보 수정">
@@ -173,7 +191,7 @@ function ClubInfoForm({ club, onSaved }) {
           <button
             type="submit"
             disabled={saving}
-            className="w-full h-11 rounded-xl bg-mint-500 text-white text-sm font-black disabled:opacity-50"
+            className="w-full h-12 rounded-xl bg-brand-500 text-white text-sm font-semibold hover:bg-brand-600 disabled:opacity-50"
           >
             {saving ? '저장 중…' : '저장하기'}
           </button>
@@ -185,23 +203,34 @@ function ClubInfoForm({ club, onSaved }) {
 
 export default function ClubManage() {
   const { clubId } = useParams();
+  const navigate = useNavigate();
   const { user, logout } = useAuth();
   const [data, setData] = useState(null);
+  const [roles, setRoles] = useState([]); // 회장에게만 채워진다
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState(null);
   const [toast, setToast] = useState('');
 
-  const load = useCallback(() => {
-    return fetchClubMembers(clubId)
-      .then((res) => {
-        setData(res);
-        setError('');
-      })
-      .catch((err) => {
-        if (err?.response?.status === 401) logout();
-        else setError(errorMessage(err, '회원 목록을 불러오지 못했어요.'));
-      });
-  }, [clubId, logout]);
+  const handleLoadError = useCallback(
+    (err) => {
+      if (err?.response?.status === 401) logout();
+      else setError(errorMessage(err, '회원 목록을 불러오지 못했어요.'));
+    },
+    [logout]
+  );
+
+  // 회원 목록(+ 회장이면 직책 목록)을 함께 불러온다
+  const load = useCallback(async () => {
+    try {
+      const res = await fetchClubMembers(clubId);
+      const nextRoles = res.is_president ? await fetchClubRoles(clubId) : [];
+      setData(res);
+      setRoles(nextRoles);
+      setError('');
+    } catch (err) {
+      handleLoadError(err);
+    }
+  }, [clubId, handleLoadError]);
 
   useEffect(() => {
     load();
@@ -245,24 +274,56 @@ export default function ClubManage() {
     load(); // 다른 운영진이 먼저 처리했을 수 있으니 최신 상태로
   };
 
-  const onToggleManager = async (member) => {
-    const toManager = member.role !== 'manager';
-    const msg = toManager
-      ? `${member.nickname}님을 운영진으로 지정할까요?\n운영진은 가입 승인, 일정 관리, 일반 회원 내보내기를 할 수 있어요.`
-      : `${member.nickname}님의 운영진 권한을 해제할까요?`;
-    if (!window.confirm(msg)) return;
+  // 회장: 드롭다운으로 바로 직책 부여/변경
+  const onChangeRole = async (member, customRoleId) => {
     setBusyId(member.user_id);
     try {
-      const res = await changeMemberRole(clubId, member.user_id, toManager ? 'manager' : 'member');
+      const res = await changeMemberRole(clubId, member.user_id, customRoleId);
       setData((d) => ({
         ...d,
         members: d.members.map((m) => (m.user_id === member.user_id ? { ...m, ...res.member } : m)),
       }));
       setToast(res.message);
+      fetchClubRoles(clubId).then(setRoles).catch(() => {}); // 직책별 인원 수 갱신
     } catch (err) {
-      failWith(err, '역할을 바꾸지 못했어요.');
+      failWith(err, '직책을 바꾸지 못했어요.');
     } finally {
       setBusyId(null);
+    }
+  };
+
+  // 직책 추가·수정·삭제 후: 뱃지·드롭다운이 바뀌므로 회원 목록과 직책을 함께 새로 불러온다
+  const onRolesChanged = async (message) => {
+    await load();
+    setToast(message);
+  };
+
+  const onTransfer = async (member) => {
+    try {
+      const res = await transferPresident(clubId, member.user_id);
+      // 이제 일반 회원이라 관리 화면에 머물 수 없다 → 동호회 화면으로 (탈퇴 버튼이 보인다)
+      navigate(`/clubs/${clubId}`, { replace: true, state: { toast: res.message } });
+      return null;
+    } catch (err) {
+      if (err?.response?.status === 401) {
+        logout();
+        return null;
+      }
+      return errorMessage(err, '회장을 위임하지 못했어요.');
+    }
+  };
+
+  const onDeleteClub = async () => {
+    try {
+      const res = await deleteClub(clubId);
+      navigate('/my-clubs', { replace: true, state: { toast: res.message } });
+      return null;
+    } catch (err) {
+      if (err?.response?.status === 401) {
+        logout();
+        return null;
+      }
+      return errorMessage(err, '동호회를 폐쇄하지 못했어요.');
     }
   };
 
@@ -302,11 +363,11 @@ export default function ClubManage() {
 
         {error && (
           <div className="px-4 py-20 text-center">
-            <p className="text-4xl">🔒</p>
+            <Lock className="mx-auto w-10 h-10 text-gray-300" strokeWidth={1.6} aria-hidden="true" />
             <p className="mt-3 text-sm text-gray-600">{error}</p>
             <Link
               to="/my-clubs"
-              className="inline-block mt-5 px-5 py-2 rounded-full bg-mint-500 text-white text-sm font-bold"
+              className="inline-flex items-center justify-center mt-5 h-11 px-5 rounded-xl bg-brand-500 text-white text-sm font-semibold hover:bg-brand-600 transition-colors"
             >
               내 모임으로
             </Link>
@@ -325,73 +386,90 @@ export default function ClubManage() {
           <>
             {/* 동호회 요약 */}
             <section className="mx-4 mt-4 p-4 bg-white rounded-2xl shadow-card flex items-center gap-3">
-              <div className="w-14 h-14 rounded-xl bg-mint-50 flex items-center justify-center text-3xl">
-                <span aria-hidden>{sportEmoji(club.sport)}</span>
-              </div>
+              <SportIconTile name={club.sport} className="w-14 h-14 rounded-xl" iconClassName="w-7 h-7" />
               <div className="flex-1 min-w-0">
-                <p className="text-lg font-black text-gray-900 truncate">{club.name}</p>
+                <p className="text-lg font-bold text-gray-900 truncate">{club.name}</p>
                 <p className="text-xs text-gray-500 truncate">
                   {club.venue_name} · 회원 {club.member_count}
                   {club.max_members ? `/${club.max_members}` : ''}명
                 </p>
               </div>
-              <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${ROLE_BADGE[data.my_role]}`}>
-                {data.my_role === 'owner' ? '방장' : '운영진'}
+              <span
+                className={`shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-md ${roleBadgeClass(data.my_role, data.my_custom_role?.name)}`}
+              >
+                {data.my_role_label}
               </span>
             </section>
 
-            {/* 동호회 이름 / 소개 수정 */}
-            <ClubInfoForm key={club.id} club={club} onSaved={onClubSaved} />
+            {/* 동호회 이름 / 소개 수정 (회장 또는 정보 관리 권한) */}
+            {data.permissions.manage_club && <ClubInfoForm key={club.id} club={club} onSaved={onClubSaved} />}
 
-            {/* 신규 가입 대기 */}
-            <section className="mx-4 mt-5">
-              <h2 className="mb-3 flex items-center gap-1.5 text-[15px] font-black text-gray-900">
-                신규 가입 대기
-                <span
-                  className={`min-w-[22px] h-[22px] px-1.5 rounded-full text-[12px] flex items-center justify-center
-                    ${data.pending.length ? 'bg-red-500 text-white' : 'bg-gray-200 text-gray-500'}`}
-                >
-                  {data.pending.length}
-                </span>
-              </h2>
-              {data.pending.length > 0 ? (
-                <ul className="bg-white rounded-2xl shadow-card divide-y divide-gray-100">
-                  {data.pending.map((m) => (
-                    <PendingRow
-                      key={m.user_id}
-                      member={m}
-                      busy={busyId === m.user_id}
-                      onApprove={onApprove}
-                      onReject={onReject}
-                    />
-                  ))}
-                </ul>
-              ) : (
-                <div className="py-8 text-center bg-white rounded-2xl shadow-card text-sm text-gray-400">
-                  새로운 가입 신청이 없어요 ✨
-                </div>
-              )}
-            </section>
+            {/* 신규 가입 대기 (회장 또는 회원 관리 권한) */}
+            {data.permissions.manage_members && (
+              <section className="mx-4 mt-5">
+                <h2 className="mb-3 flex items-center gap-1.5 text-[15px] font-bold text-gray-900">
+                  신규 가입 대기
+                  <span
+                    className={`min-w-[22px] h-[22px] px-1.5 rounded-full text-[12px] flex items-center justify-center
+                      ${data.pending.length ? 'bg-red-500 text-white' : 'bg-gray-200 text-gray-500'}`}
+                  >
+                    {data.pending.length}
+                  </span>
+                </h2>
+                {data.pending.length > 0 ? (
+                  <ul className="bg-white rounded-2xl shadow-card divide-y divide-gray-100">
+                    {data.pending.map((m) => (
+                      <PendingRow
+                        key={m.user_id}
+                        member={m}
+                        busy={busyId === m.user_id}
+                        onApprove={onApprove}
+                        onReject={onReject}
+                      />
+                    ))}
+                  </ul>
+                ) : (
+                  <div className="py-8 text-center bg-white rounded-2xl shadow-card text-sm text-gray-400">
+                    새로운 가입 신청이 없어요 ✨
+                  </div>
+                )}
+              </section>
+            )}
 
             {/* 기존 회원 목록 */}
-            <section className="mx-4 mt-6">
-              <h2 className="mb-3 text-[15px] font-black text-gray-900">
-                기존 회원 목록 <span className="text-mint-600">{data.members.length}</span>
+            <section className="mx-4 mt-6" aria-labelledby="club-members-title">
+              <h2 id="club-members-title" className="mb-3 text-[15px] font-bold text-gray-900">
+                기존 회원 목록 <span className="text-brand-600">{data.members.length}</span>
               </h2>
               <ul className="bg-white rounded-2xl shadow-card divide-y divide-gray-100">
                 {data.members.map((m) => (
                   <MemberRow
                     key={m.user_id}
                     member={m}
-                    myRole={data.my_role}
                     myId={user?.id}
+                    isPresident={data.is_president}
+                    canManageMembers={data.permissions.manage_members}
+                    roles={roles}
                     busy={busyId === m.user_id}
-                    onToggleManager={onToggleManager}
+                    onChangeRole={onChangeRole}
                     onKick={onKick}
                   />
                 ))}
               </ul>
             </section>
+
+            {/* 회장 전용: 운영진 직책 설정 + 위험 구역 */}
+            {data.is_president && (
+              <>
+                <ClubRolesSection clubId={club.id} roles={roles} onChanged={onRolesChanged} onError={failWith} />
+                <ClubDangerZone
+                  club={club}
+                  candidates={data.members.filter((m) => m.role !== PRESIDENT_ROLE && m.user_id !== user?.id)}
+                  onTransfer={onTransfer}
+                  onDelete={onDeleteClub}
+                />
+              </>
+            )}
           </>
         )}
 

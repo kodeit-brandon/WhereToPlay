@@ -1,22 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
+import { CalendarDays, CalendarX2, Lock, MessageCircle, Plus, Settings } from 'lucide-react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
 import BottomSheet from '../components/BottomSheet';
 import ScheduleCard from '../components/ScheduleCard';
 import ScheduleSheet from '../components/ScheduleSheet';
-import { sportEmoji } from '../components/VenueList';
 import { VenuePendingBanner } from '../components/VenuePendingNotice';
 import { deleteSchedule, fetchClubSchedules, fetchSchedule, voteSchedule } from '../api/schedules';
 import { leaveClub } from '../api/clubs';
 import { errorMessage } from '../api/auth';
 import { useAuth } from '../auth/AuthContext';
-
-const ROLE_BADGE = {
-  owner: 'bg-amber-100 text-amber-700',
-  manager: 'bg-violet-100 text-violet-700',
-  treasurer: 'bg-sky-100 text-sky-700',
-  member: 'bg-gray-100 text-gray-600',
-};
+import { PRESIDENT_ROLE, roleBadgeClass } from '../utils/clubRoles';
+import { SportIconTile } from '../components/SportIcon';
 
 // 목록 카드에 필요한 필드만 남긴다 (상세 응답의 attendees 제외)
 const toSummary = ({ attendees, ...rest }) => rest;
@@ -121,7 +116,7 @@ export default function ClubDetail() {
     }
   };
 
-  // 방장·운영진: 일정 수정 → 기존 값이 채워진 폼으로
+  // 회장·일정 관리 운영진: 일정 수정 → 기존 값이 채워진 폼으로
   const onEditSchedule = (s) => {
     setOpenId(null);
     navigate(`/clubs/${clubId}/schedules/${s.id}/edit`);
@@ -163,9 +158,9 @@ export default function ClubDetail() {
 
         {error && (
           <div className="px-4 py-20 text-center">
-            <p className="text-4xl">🔒</p>
+            <Lock className="mx-auto w-10 h-10 text-gray-300" strokeWidth={1.6} aria-hidden="true" />
             <p className="mt-3 text-sm text-gray-600">{error}</p>
-            <Link to="/my-clubs" className="inline-block mt-5 px-5 py-2 rounded-full bg-mint-500 text-white text-sm font-bold">
+            <Link to="/my-clubs" className="inline-flex items-center justify-center mt-5 h-11 px-5 rounded-xl bg-brand-500 text-white text-sm font-semibold hover:bg-brand-600 transition-colors">
               내 모임으로
             </Link>
           </div>
@@ -187,13 +182,11 @@ export default function ClubDetail() {
 
             {/* 동호회 요약 */}
             <section className="mx-4 mt-4 p-4 bg-white rounded-2xl shadow-card flex items-center gap-3">
-              <div className="w-14 h-14 rounded-xl bg-mint-50 flex items-center justify-center text-3xl">
-                <span aria-hidden>{sportEmoji(club.sport)}</span>
-              </div>
+              <SportIconTile name={club.sport} className="w-14 h-14 rounded-xl" iconClassName="w-7 h-7" />
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <p className="text-lg font-black text-gray-900 truncate">{club.name}</p>
-                  <span className={`shrink-0 text-[11px] font-bold px-2 py-0.5 rounded-full ${ROLE_BADGE[data.my_role] || ROLE_BADGE.member}`}>
+                  <p className="text-lg font-bold text-gray-900 truncate">{club.name}</p>
+                  <span className={`shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-md ${roleBadgeClass(data.my_role, data.my_custom_role?.name)}`}>
                     {data.my_role_label}
                   </span>
                 </div>
@@ -202,33 +195,36 @@ export default function ClubDetail() {
                   {club.max_members ? `/${club.max_members}` : ''}명
                 </p>
               </div>
-              {data.can_manage && (
+              {data.can_access_manage && (
                 <Link
                   to={`/clubs/${club.id}/manage`}
-                  className="shrink-0 px-3 py-1.5 rounded-full border border-gray-200 text-xs font-bold text-gray-600"
+                  className="shrink-0 inline-flex items-center gap-1 h-9 px-3 rounded-xl border border-gray-200 text-xs font-semibold text-gray-700 hover:bg-gray-50"
                 >
-                  회원 관리
+                  <Settings className="w-4 h-4" aria-hidden="true" />
+                  관리
                 </Link>
               )}
             </section>
 
             {/* 탭: 일정 / 채팅 */}
-            <nav className="mx-4 mt-4 grid grid-cols-2 p-1 rounded-2xl bg-gray-200/70 text-sm font-bold" aria-label="동호회 메뉴">
-              <span aria-current="page" className="py-2 rounded-xl bg-white text-gray-900 text-center shadow-sm">
-                📅 일정
+            <nav className="mx-4 mt-4 grid grid-cols-2 p-1 rounded-xl bg-gray-100 text-sm font-semibold" aria-label="동호회 메뉴">
+              <span aria-current="page" className="flex items-center justify-center gap-1.5 h-10 rounded-lg bg-white text-brand-600 shadow-sm">
+                <CalendarDays className="w-4 h-4" aria-hidden="true" />
+                일정
               </span>
-              <Link to={`/clubs/${clubId}/chat`} className="py-2 rounded-xl text-gray-500 text-center hover:text-gray-700">
-                💬 채팅
+              <Link to={`/clubs/${clubId}/chat`} className="flex items-center justify-center gap-1.5 h-10 rounded-lg text-gray-500 hover:text-gray-900">
+                <MessageCircle className="w-4 h-4" aria-hidden="true" />
+                채팅
               </Link>
             </nav>
 
             {/* 일정 */}
             <section className="mx-4 mt-5">
               <div className="flex items-center justify-between mb-3">
-                <h2 className="text-lg font-black text-gray-900">
-                  {scope === 'upcoming' ? '다가오는 일정 📅' : '지난 일정 🗂️'}
+                <h2 className="text-lg font-bold text-gray-900">
+                  {scope === 'upcoming' ? '다가오는 일정' : '지난 일정'}
                 </h2>
-                <div className="flex p-1 rounded-full bg-gray-200/70 text-xs font-bold">
+                <div className="flex p-1 rounded-lg bg-gray-100 text-xs font-semibold">
                   {[
                     ['upcoming', '예정'],
                     ['past', '지난'],
@@ -238,7 +234,7 @@ export default function ClubDetail() {
                       type="button"
                       onClick={() => setScope(key)}
                       aria-pressed={scope === key}
-                      className={`px-3 py-1 rounded-full transition ${scope === key ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500'}`}
+                      className={`px-3 py-1 rounded-md transition ${scope === key ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500'}`}
                     >
                       {label}
                     </button>
@@ -254,7 +250,7 @@ export default function ClubDetail() {
                 </div>
               ) : schedules.length === 0 ? (
                 <div className="py-12 text-center bg-white rounded-2xl shadow-card">
-                  <p className="text-4xl">🗓️</p>
+                  <CalendarX2 className="mx-auto w-10 h-10 text-gray-300" strokeWidth={1.6} aria-hidden="true" />
                   <p className="mt-3 text-sm text-gray-500">
                     {scope === 'upcoming' ? '예정된 일정이 없어요.' : '지난 일정이 없어요.'}
                   </p>
@@ -273,28 +269,30 @@ export default function ClubDetail() {
           </>
         )}
 
-        {/* 동호회 탈퇴 (방장은 불가) */}
+        {/* 동호회 탈퇴 (회장은 위임한 뒤에만 가능) */}
         {data && (
           <div className="mx-4 mt-10 pt-5 border-t border-gray-200 text-center">
-            {data.my_role === 'owner' ? (
-              <p className="text-xs text-gray-400">방장은 동호회를 탈퇴할 수 없어요.</p>
+            {data.my_role === PRESIDENT_ROLE ? (
+              <p className="text-xs text-gray-400">
+                회장은 동호회를 탈퇴할 수 없어요. 관리 화면에서 회장을 위임하면 탈퇴할 수 있어요.
+              </p>
             ) : (
-              <button type="button" onClick={onLeave} className="text-sm font-bold text-gray-400 underline underline-offset-4 hover:text-red-500">
+              <button type="button" onClick={onLeave} className="text-sm font-medium text-gray-400 underline underline-offset-4 hover:text-red-500">
                 동호회 탈퇴
               </button>
             )}
           </div>
         )}
 
-        {/* 방장·운영진: 새 일정 만들기 FAB */}
+        {/* 회장·일정 관리 운영진: 새 일정 만들기 FAB */}
         {data?.can_manage && (
           <Link
             to={`/clubs/${clubId}/schedules/new`}
             className="fixed z-30 bottom-6 right-[max(1rem,calc(50vw-224px))] flex items-center gap-1.5 pl-4 pr-5 h-14
-                       rounded-full bg-mint-500 text-white font-black shadow-lg shadow-mint-500/30
-                       transition active:scale-95 hover:bg-mint-600"
+                       rounded-2xl bg-brand-500 text-white font-semibold shadow-float
+                       transition active:scale-95 hover:bg-brand-600"
           >
-            <span className="text-2xl leading-none" aria-hidden>＋</span>새 일정 만들기
+            <Plus className="w-5 h-5" strokeWidth={2.5} aria-hidden="true" />새 일정 만들기
           </Link>
         )}
 

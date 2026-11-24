@@ -1,10 +1,12 @@
 import { useNavigate } from 'react-router-dom';
+import { Crown, LayoutGrid, UserPlus } from 'lucide-react';
+import SportIcon, { sportTone } from './SportIcon';
 
+// 고정 메뉴는 lucide 아이콘, 종목 칸은 SportIcon 라인 아이콘 (종목별 파스텔 배경 + 진한 선 색)
 const SPECIAL = [
-  { key: 'popular', label: '인기 동호회', emoji: '👑', bg: 'bg-amber-50' },
-  { key: 'guest', label: '게스트 모집', emoji: '👥', bg: 'bg-mint-50' },
+  { key: 'popular', label: '인기 동호회', Icon: Crown, bg: 'bg-amber-50 text-amber-500' },
+  { key: 'guest', label: '게스트 모집', Icon: UserPlus, bg: 'bg-brand-50 text-brand-500' },
 ];
-const BGS = ['bg-green-50', 'bg-orange-50', 'bg-sky-50', 'bg-red-50', 'bg-lime-50', 'bg-blue-50', 'bg-rose-50', 'bg-violet-50', 'bg-stone-100', 'bg-gray-100'];
 const GRID_SIZE = 12; // 4 x 3
 
 /**
@@ -15,8 +17,11 @@ export function buildCategories(sports) {
   const room = GRID_SIZE - SPECIAL.length;
   const overflow = sports.length > room;
   const shown = overflow ? sports.slice(0, room - 1) : sports;
-  const items = shown.map((sp, i) => ({ key: sp.name, label: sp.name, emoji: sp.icon, sports: [sp.name], bg: BGS[i % BGS.length] }));
-  if (overflow) items.push({ key: 'more', label: '전체 종목', emoji: '➕', bg: 'bg-gray-100' });
+  const items = shown.map((sp) => {
+    const tone = sportTone(sp.name);
+    return { key: sp.name, label: sp.name, sport: sp.name, sports: [sp.name], bg: `${tone.bg} ${tone.fg}` };
+  });
+  if (overflow) items.push({ key: 'more', label: '전체 종목', Icon: LayoutGrid, bg: 'bg-gray-100 text-gray-500' });
   return [...SPECIAL, ...items];
 }
 
@@ -35,13 +40,17 @@ export default function CategoryGrid({ categories, selected, onSelect }) {
                 className="w-full flex flex-col items-center gap-1.5 group"
               >
                 <span
-                  className={`w-14 h-14 rounded-[20px] flex items-center justify-center text-[28px] transition
-                    ${c.bg} ${active ? 'ring-2 ring-mint-500 scale-105' : 'group-active:scale-95'}`}
+                  className={`w-14 h-14 rounded-2xl flex items-center justify-center text-[28px] transition
+                    ${c.bg} ${active ? 'ring-2 ring-brand-500 scale-105' : 'group-active:scale-95'}`}
                 >
-                  {c.emoji}
+                  {c.Icon ? (
+                    <c.Icon className="w-7 h-7" strokeWidth={1.8} aria-hidden="true" />
+                  ) : (
+                    <SportIcon name={c.sport} className="w-7 h-7" />
+                  )}
                 </span>
                 <span
-                  className={`text-[13px] font-medium ${active ? 'text-mint-600 font-bold' : 'text-gray-700'}`}
+                  className={`text-[13px] ${active ? 'text-brand-500 font-semibold' : 'text-gray-700 font-medium'}`}
                 >
                   {c.label}
                 </span>

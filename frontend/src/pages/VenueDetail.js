@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Building2, CircleAlert, LockKeyhole, MapPinOff, PartyPopper } from 'lucide-react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import ClubCard from '../components/ClubCard';
 import Modal from '../components/Modal';
 import { fetchVenueClubs, joinClub } from '../api/clubs';
 import { errorMessage } from '../api/auth';
 import { useAuth } from '../auth/AuthContext';
-import { sportEmoji } from '../components/VenueList';
 import { ChevronLeftIcon, PhoneIcon, PinIcon } from '../components/Icons';
+import SportIcon, { SportBadge } from '../components/SportIcon';
+import { useUserLocation } from '../location/locationStore';
+import { distanceKm, formatDistance } from '../location/geo';
 
 const FILTERS = [
   { key: 'all', label: '전체' },
@@ -16,9 +19,9 @@ const FILTERS = [
 
 function Header({ title, onBack }) {
   return (
-    <header className="sticky top-0 z-20 bg-white border-b border-gray-100">
+    <header className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-gray-200">
       <div className="relative flex items-center h-14 px-2">
-        <button type="button" onClick={onBack} aria-label="뒤로가기" className="p-2 text-gray-800">
+        <button type="button" onClick={onBack} aria-label="뒤로가기" className="p-2 rounded-xl text-gray-900 hover:bg-gray-100">
           <ChevronLeftIcon />
         </button>
         <h1 className="absolute left-14 right-14 text-center text-[17px] font-bold text-gray-900 truncate">
@@ -31,32 +34,33 @@ function Header({ title, onBack }) {
 
 function VenueInfo({ venue, clubs }) {
   const openCount = clubs.filter((c) => c.recruit_status !== 'closed').length;
+  const userLocation = useUserLocation();
+  const km = distanceKm(userLocation, venue);
   return (
     <section className="bg-white pb-5">
       {/* 대표 이미지 */}
-      <div className="h-40 bg-gradient-to-br from-mint-400 to-mint-600 flex items-center justify-center overflow-hidden">
+      <div className="h-40 bg-gradient-to-br from-brand-400 to-brand-600 flex items-center justify-center overflow-hidden">
+        {/* 이미지가 없으면 종목 라인 아이콘을 크게 */}
         {venue.image_url ? (
           <img src={venue.image_url} alt={venue.name} className="w-full h-full object-cover" />
         ) : (
-          <span className="text-7xl drop-shadow-lg" aria-hidden>{sportEmoji(venue.sport)}</span>
+          <SportIcon name={venue.sport} className="w-20 h-20 text-white/90" strokeWidth={1.4} />
         )}
       </div>
 
       {/* 정보 카드 (이미지에 살짝 겹치게) */}
       <div className="-mt-8 mx-4 relative bg-white rounded-2xl shadow-card px-5 py-4 text-center">
-        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-mint-50 text-mint-700">
-          {venue.sport}
-        </span>
-        <h2 className="mt-1.5 text-xl font-black text-gray-900">{venue.name}</h2>
+        <SportBadge sport={venue.sport} />
+        <h2 className="mt-1.5 text-xl font-bold text-gray-900">{venue.name}</h2>
         {venue.description && <p className="mt-1 text-sm text-gray-500">{venue.description}</p>}
-        <div className="mt-3 pt-3 border-t border-gray-100 flex justify-center gap-6 text-sm">
+        <div className="mt-3 pt-3 border-t border-gray-100 flex justify-center gap-8 text-sm">
           <div>
             <p className="text-gray-400 text-xs">동호회</p>
-            <p className="font-black text-gray-900">{clubs.length}개</p>
+            <p className="font-bold text-gray-900">{clubs.length}개</p>
           </div>
           <div>
             <p className="text-gray-400 text-xs">모집중</p>
-            <p className="font-black text-mint-600">{openCount}개</p>
+            <p className="font-bold text-brand-600">{openCount}개</p>
           </div>
         </div>
       </div>
@@ -65,6 +69,11 @@ function VenueInfo({ venue, clubs }) {
         <p className="flex items-center gap-1.5">
           <PinIcon className="w-4 h-4 text-gray-400 shrink-0" /> {venue.address}
         </p>
+        {km != null && (
+          <p className="pl-[22px] text-xs text-gray-500">
+            {userLocation.label}에서 <b className="font-semibold text-brand-600">{formatDistance(km)}</b>
+          </p>
+        )}
         {venue.phone && (
           <p className="flex items-center gap-1.5">
             <PhoneIcon className="w-4 h-4 text-gray-400 shrink-0" />
@@ -191,7 +200,7 @@ export default function VenueDetail() {
   const modalProps =
     modal?.type === 'login'
       ? {
-          emoji: '🔐',
+          icon: LockKeyhole,
           title: '로그인이 필요한 기능입니다.',
           message: '로그인하고 동호회에 가입 신청해 보세요!',
           onClose: closeModal,
@@ -202,15 +211,17 @@ export default function VenueDetail() {
         }
       : modal?.type === 'success'
         ? {
-            emoji: '🎉',
+            icon: PartyPopper,
+            tone: 'success',
             title: `'${modal.clubName}'\n가입 신청 완료!`,
-            message: modal.message || '가입 신청이 완료되었습니다. 방장의 승인을 기다려주세요!',
+            message: modal.message || '가입 신청이 완료되었습니다. 회장의 승인을 기다려주세요!',
             onClose: closeModal,
             actions: [{ label: '확인', onClick: closeModal }],
           }
         : modal?.type === 'fail'
           ? {
-              emoji: '🙏',
+              icon: CircleAlert,
+              tone: 'warn',
               title: '가입 신청을 할 수 없어요',
               message: modal.message,
               onClose: closeModal,
@@ -225,9 +236,9 @@ export default function VenueDetail() {
 
         {error && (
           <div className="px-4 py-20 text-center">
-            <p className="text-4xl">🥲</p>
+            <MapPinOff className="mx-auto w-10 h-10 text-gray-300" strokeWidth={1.6} aria-hidden="true" />
             <p className="mt-3 text-sm text-gray-600">{error}</p>
-            <Link to="/" className="inline-block mt-5 px-5 py-2 rounded-full bg-mint-500 text-white text-sm font-bold">
+            <Link to="/" className="inline-flex items-center justify-center mt-5 h-11 px-5 rounded-xl bg-brand-500 text-white text-sm font-semibold hover:bg-brand-600 transition-colors">
               홈으로 가기
             </Link>
           </div>
@@ -242,17 +253,17 @@ export default function VenueDetail() {
             {/* 메뉴판 */}
             <section className="mt-2 bg-gray-50">
               <div className="sticky top-14 z-10 bg-gray-50/95 backdrop-blur px-4 pt-4 pb-3">
-                <h2 className="text-lg font-black text-gray-900">동호회 메뉴판 📋</h2>
+                <h2 className="text-lg font-bold text-gray-900">동호회 메뉴판</h2>
                 <div className="mt-3 flex gap-2">
                   {FILTERS.map((f) => (
                     <button
                       key={f.key}
                       type="button"
                       onClick={() => setFilter(f.key)}
-                      className={`px-3.5 py-1.5 rounded-full text-sm font-bold border transition
+                      className={`h-9 px-3.5 rounded-full text-[13px] font-semibold border transition-colors
                         ${filter === f.key
-                          ? 'bg-gray-900 text-white border-gray-900'
-                          : 'bg-white text-gray-600 border-gray-200'}`}
+                          ? 'bg-brand-500 text-white border-brand-500'
+                          : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'}`}
                     >
                       {f.label}
                     </button>
@@ -276,7 +287,7 @@ export default function VenueDetail() {
                 </ul>
               ) : (
                 <div className="mx-4 py-12 text-center bg-white rounded-2xl shadow-card">
-                  <p className="text-3xl">🏟️</p>
+                  <Building2 className="mx-auto w-10 h-10 text-gray-300" strokeWidth={1.6} aria-hidden="true" />
                   <p className="mt-2 text-sm text-gray-500">
                     {data.clubs.length === 0 ? '아직 이 장소에 등록된 동호회가 없어요.' : '조건에 맞는 동호회가 없어요.'}
                   </p>

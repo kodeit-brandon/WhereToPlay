@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { CalendarX2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
 import MyScheduleCard from '../components/MyScheduleCard';
@@ -34,18 +35,16 @@ export default function MySchedules() {
         {!error && !list && <div className="m-4 h-40 bg-white rounded-2xl shadow-card animate-pulse" />}
         {list && list.length === 0 && (
           <div className="m-4 py-12 text-center bg-white rounded-2xl shadow-card">
-            <p className="text-4xl" aria-hidden>
-              🗓️
-            </p>
+<CalendarX2 className="mx-auto w-10 h-10 text-gray-300" strokeWidth={1.6} aria-hidden="true" />
             <p className="mt-3 text-sm text-gray-500">참석하기로 한 예정 일정이 없어요.</p>
-            <Link to="/my-clubs" className="mt-3 inline-block text-sm font-bold text-mint-600">
+            <Link to="/my-clubs" className="mt-3 inline-block text-sm font-bold text-brand-600">
               내 모임에서 일정 보기 ›
             </Link>
           </div>
         )}
         {groups.map((g) => (
           <section key={g.key} className="mx-4 mt-5">
-            <h2 className="mb-2 text-sm font-black text-gray-500">{g.key}</h2>
+            <h2 className="mb-2 text-sm font-bold text-gray-500">{g.key}</h2>
             <ul className="space-y-2">
               {g.items.map((s) => (
                 <MyScheduleCard key={s.id} schedule={s} />

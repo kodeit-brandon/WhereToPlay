@@ -1368,6 +1368,70 @@ app.put('/api/users/me/password', authMiddleware, async (req, res) => {
 });
 
 /**
+ * GET /api/meetups?days=7&limit=20  (로그인 불필요 — 홈 화면 번개 모임 카드용)
+ * 공개 동호회(is_public=1, 승인된 장소 소속)의 다가오는 일정, 시작 시각 가까운 순.
+ *   days:  지금부터 며칠 안의 일정까지 (1~30, 기본 7)
+ *   limit: 최대 개수 (1~50, 기본 20)
+ * 비회원에게도 보이므로 일정 설명·참석자 명단은 내보내지 않는다 (제목·시간·장소·인원만).
+ * 거리순 정렬은 사용자의 동네 좌표를 아는 프론트엔드가 lat/lng 로 한다.
+ * 200 → { meetups: [{ id, title, start_at, end_at, capacity, fee, attend_count, is_closed,
+ *                     sport, lat, lng, club: { id, name }, venue: { id, name, address }, club_venue_id }] }
+ */
+app.get('/api/meetups', async (req, res) => {
+  const clampInt = (v, min, max, dflt) => {
+    const n = Number.parseInt(v, 10);
+    return Number.isInteger(n) ? Math.min(max, Math.max(min, n)) : dflt;
+  };
+  const days = clampInt(req.query.days, 1, 30, 7);
+  const limit = clampInt(req.query.limit, 1, 50, 20);
+
+  // 일정 장소(s.venue_id)가 승인된 장소면 그곳을, 아니면(삭제·대기) 동호회 기본 장소를 보여준다
+  const rows = await dbAll(
+    `SELECT s.id, s.title, s.start_at, s.end_at, s.capacity, s.fee,
+            (s.rsvp_deadline IS NOT NULL AND s.rsvp_deadline <= datetime('now', 'localtime')) AS is_deadline_passed,
+            c.id AS club_id, c.name AS club_name,
+            cv.id AS club_venue_id, cv.sport AS sport,
+            COALESCE(v.id, cv.id) AS venue_id,
+            COALESCE(v.name, cv.name) AS venue_name,
+            COALESCE(v.address, cv.address) AS venue_address,
+            COALESCE(v.lat, cv.lat) AS lat,
+            COALESCE(v.lng, cv.lng) AS lng,
+            (SELECT COUNT(*) FROM rsvps a WHERE a.schedule_id = s.id AND a.response = 'attend') AS attend_count
+     FROM schedules s
+     JOIN clubs c ON c.id = s.club_id
+     JOIN venues cv ON cv.id = c.venue_id
+     LEFT JOIN venues v ON v.id = s.venue_id AND v.status = 'approved'
+     WHERE c.is_public = 1
+       AND cv.status = 'approved'
+       AND s.start_at >= datetime('now', 'localtime')
+       AND s.start_at < datetime('now', 'localtime', ?)
+     ORDER BY s.start_at ASC, s.id ASC
+     LIMIT ?`,
+    [`+${days} days`, limit]
+  );
+
+  return res.json({
+    meetups: rows.map((r) => ({
+      id: r.id,
+      title: r.title,
+      start_at: r.start_at,
+      end_at: r.end_at,
+      capacity: r.capacity,
+      fee: r.fee,
+      attend_count: r.attend_count,
+      // 투표 마감이 지났거나 정원이 찼으면 더 이상 참석할 수 없다
+      is_closed: r.is_deadline_passed === 1 || (r.capacity != null && r.attend_count >= r.capacity),
+      sport: r.sport,
+      lat: r.lat,
+      lng: r.lng,
+      club: { id: r.club_id, name: r.club_name },
+      venue: { id: r.venue_id, name: r.venue_name, address: r.venue_address },
+      club_venue_id: r.club_venue_id, // 카드를 누르면 이 장소 화면(동호회 목록·가입 신청)으로 이동
+    })),
+  });
+});
+
+/**
  * GET /api/users/me/schedules?responses=attend[,maybe]  (인증 필요)
  * 내가 승인된 회원인 모든 동호회의 '예정된' 일정 중 내가 참석(기본)으로 투표한 일정, 날짜 오름차순
  * 200 → { schedules: [{ id, title, start_at, end_at, fee, capacity, attend_count, my_response,

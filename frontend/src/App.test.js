@@ -106,7 +106,7 @@ test('메인 화면의 주요 섹션과 API 데이터를 보여준다', async ()
   renderApp();
   expect(screen.getByText('송파구 잠실동')).toBeInTheDocument();
   expect(screen.getByText('장비 챙겨서 운동장으로!')).toBeInTheDocument();
-  expect(screen.getByText('오늘의 번개 모임')).toBeInTheDocument();
+  expect(screen.getByText('다가오는 번개 모임')).toBeInTheDocument();
   expect(await screen.findByRole('heading', { name: '잠실 배드민턴 체육관' })).toBeInTheDocument();
 });
 
@@ -126,6 +126,66 @@ test('장소 카드를 누르면 동호회 메뉴판 화면으로 이동한다',
   fireEvent.click(await screen.findByRole('heading', { name: '잠실 배드민턴 체육관' }));
   expect(await screen.findByText('잠실 셔틀콕즈')).toBeInTheDocument();
   expect(axios.get).toHaveBeenCalledWith('http://localhost:5001/api/venues/1/clubs', { headers: {} });
+});
+
+describe('홈 번개 모임 (공개 동호회의 다가오는 일정)', () => {
+  // 기본 동네(송파구 잠실동, 37.5133/127.1001) 기준: 잠실이 가깝고 성수가 멀다
+  const MEETUPS = [
+    {
+      id: 11, title: '수요 야간 풋살', start_at: '2099-12-09 20:00:00', end_at: null,
+      capacity: null, fee: 10000, attend_count: 3, is_closed: false, sport: '풋살',
+      lat: 37.5445, lng: 127.0557, club: { id: 2, name: '성수 FC' },
+      venue: { id: 2, name: '성수 루프탑 풋살장', address: '서울 성동구' }, club_venue_id: 2,
+    },
+    {
+      id: 10, title: '토요 정기 운동', start_at: '2099-12-12 09:00:00', end_at: null,
+      capacity: 10, fee: 5000, attend_count: 9, is_closed: false, sport: '배드민턴',
+      lat: 37.5154, lng: 127.073, club: { id: 1, name: '잠실 셔틀콕즈' },
+      venue: { id: 1, name: '잠실 배드민턴 체육관', address: '서울 송파구' }, club_venue_id: 1,
+    },
+  ];
+
+  function mockHome(meetups) {
+    axios.get.mockImplementation((url) => {
+      if (url.includes('/api/meetups')) {
+        return meetups instanceof Error ? Promise.reject(meetups) : Promise.resolve({ data: { meetups } });
+      }
+      return Promise.resolve({ data: url.endsWith('/clubs') ? CLUBS_RESPONSE : VENUES });
+    });
+  }
+
+  test('실제 일정을 가까운 순으로 보여주고, 누르면 그 동호회의 장소 화면으로 간다', async () => {
+    mockHome(MEETUPS);
+    renderApp();
+    const near = await screen.findByRole('heading', { name: '토요 정기 운동' });
+    const far = screen.getByRole('heading', { name: '수요 야간 풋살' });
+    expect(axios.get).toHaveBeenCalledWith('http://localhost:5001/api/meetups?days=7&limit=20');
+    // 잠실(가까움)이 성수(멂)보다 먼저
+    expect(near.compareDocumentPosition(far) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText('9/10명')).toBeInTheDocument();
+    expect(screen.getByText('마감임박')).toBeInTheDocument();
+    expect(screen.getByText('3명 참석')).toBeInTheDocument(); // 정원 없는 일정
+    expect(screen.getByText('성수 FC')).toBeInTheDocument();
+
+    fireEvent.click(near);
+    expect(await screen.findByText('잠실 셔틀콕즈')).toBeInTheDocument();
+    expect(axios.get).toHaveBeenCalledWith('http://localhost:5001/api/venues/1/clubs', { headers: {} });
+  });
+
+  test('예정된 공개 모임이 없으면 안내 문구를 보여준다', async () => {
+    mockHome([]);
+    renderApp();
+    expect(await screen.findByText('일주일 안에 열리는 공개 모임이 아직 없어요.')).toBeInTheDocument();
+  });
+
+  test('모임을 못 불러와도 장소 목록은 그대로 보여준다', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    mockHome(new Error('network'));
+    renderApp();
+    expect(await screen.findByRole('heading', { name: '잠실 배드민턴 체육관' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('다가오는 번개 모임')).not.toBeInTheDocument());
+    console.error.mockRestore();
+  });
 });
 
 test('동호회 카드에 상태 뱃지, 회원 수, 실력, 활동 시간, 버튼을 보여준다', async () => {
@@ -163,7 +223,7 @@ test('로그인 성공 시 토큰을 저장하고 메인으로 이동, 마이페
   fireEvent.change(screen.getByLabelText('비밀번호'), { target: { value: 'password123' } });
   fireEvent.click(screen.getByRole('button', { name: '로그인' }));
 
-  expect(await screen.findByText('오늘의 번개 모임')).toBeInTheDocument();
+  expect(await screen.findByText('다가오는 번개 모임')).toBeInTheDocument();
   expect(axios.post).toHaveBeenCalledWith('http://localhost:5001/api/auth/login', {
     email: 'test@example.com',
     password: 'password123',
@@ -175,7 +235,7 @@ test('로그인 성공 시 토큰을 저장하고 메인으로 이동, 마이페
 
   fireEvent.click(screen.getByRole('button', { name: '로그아웃' }));
   await waitFor(() => expect(localStorage.getItem('wtp.token')).toBeNull());
-  expect(await screen.findByText('오늘의 번개 모임')).toBeInTheDocument();
+  expect(await screen.findByText('다가오는 번개 모임')).toBeInTheDocument();
 });
 
 test('로그인 실패 시 서버 에러 메시지를 보여준다', async () => {
@@ -203,7 +263,7 @@ test('회원가입은 입력값을 검증하고, 성공하면 바로 로그인 �
 
   axios.post.mockResolvedValueOnce({ data: { token: FAKE_TOKEN, user: { ...ME, nickname: '새친구' } } });
   fireEvent.click(screen.getByRole('button', { name: '가입하고 시작하기' }));
-  expect(await screen.findByText('오늘의 번개 모임')).toBeInTheDocument();
+  expect(await screen.findByText('다가오는 번개 모임')).toBeInTheDocument();
   expect(localStorage.getItem('wtp.token')).toBe(FAKE_TOKEN);
 });
 
@@ -1178,7 +1238,7 @@ describe('최고 관리자 백오피스', () => {
     loginAs(ME);
     mockAdminApi(ME);
     renderApp('/admin');
-    expect(await screen.findByText('오늘의 번개 모임')).toBeInTheDocument();
+    expect(await screen.findByText('다가오는 번개 모임')).toBeInTheDocument();
     expect(window.alert).toHaveBeenCalledWith('최고 관리자만 접근할 수 있는 페이지예요.');
     expect(screen.queryByText('SUPER ADMIN')).not.toBeInTheDocument();
   });

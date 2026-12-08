@@ -25,7 +25,7 @@ function MeetupCard({ meetup }) {
             {meetup.status}
           </span>
           <span className="absolute bottom-2 right-2 text-[11px] font-medium text-white bg-black/30 rounded-full px-2 py-0.5">
-            {meetup.joined}/{meetup.capacity}명
+            {meetup.capacity != null ? `${meetup.joined}/${meetup.capacity}명` : `${meetup.joined}명 참석`}
           </span>
         </div>
 
@@ -33,7 +33,8 @@ function MeetupCard({ meetup }) {
           <h3 className="text-sm font-bold text-gray-900 line-clamp-2 leading-snug min-h-[2.5rem]">
             {meetup.title}
           </h3>
-          <p className="mt-1.5 flex items-center gap-1 text-xs text-gray-500">
+          {meetup.clubName && <p className="mt-1 text-xs font-medium text-brand-600 truncate">{meetup.clubName}</p>}
+          <p className="mt-1 flex items-center gap-1 text-xs text-gray-500">
             <ClockIcon /> {meetup.time}
           </p>
           <p className="mt-0.5 flex items-center gap-1 text-xs text-gray-500 truncate">
@@ -66,18 +67,24 @@ export default function MeetupCarousel({ meetups, loading }) {
       <div className="flex items-center justify-between px-4 mb-3">
         <h2 className="flex items-center gap-1.5 text-lg font-bold text-gray-900">
           <Zap className="w-5 h-5 text-amber-400 fill-amber-400" aria-hidden="true" />
-          오늘의 번개 모임
+          다가오는 번개 모임
         </h2>
         <button type="button" className="flex items-center text-sm font-medium text-gray-500 hover:text-gray-900">
           전체보기 <ChevronRightIcon />
         </button>
       </div>
 
-      <ul className="flex gap-3 overflow-x-auto no-scrollbar snap-x snap-mandatory scroll-px-4 px-4 pb-2">
-        {loading
-          ? Array.from({ length: 3 }).map((_, i) => <MeetupSkeleton key={i} />)
-          : meetups.map((m) => <MeetupCard key={m.id} meetup={m} />)}
-      </ul>
+      {!loading && meetups.length === 0 ? (
+        <p className="mx-4 rounded-2xl bg-white px-4 py-6 text-center text-sm text-gray-500 shadow-card">
+          일주일 안에 열리는 공개 모임이 아직 없어요.
+        </p>
+      ) : (
+        <ul className="flex gap-3 overflow-x-auto no-scrollbar snap-x snap-mandatory scroll-px-4 px-4 pb-2">
+          {loading
+            ? Array.from({ length: 3 }).map((_, i) => <MeetupSkeleton key={i} />)
+            : meetups.map((m) => <MeetupCard key={m.id} meetup={m} />)}
+        </ul>
+      )}
     </section>
   );
 }

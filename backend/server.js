@@ -2458,7 +2458,12 @@ io.on('connection', (socket) => {
   });
 });
 
-server.listen(PORT, () => {
-  console.log(`🚀 WhereToPlay API 서버 실행 중: http://localhost:${PORT}`);
-  console.log('💬 Socket.io 실시간 채팅 활성화');
-});
+// `node server.js` 로 직접 실행할 때만 포트를 연다. 테스트에서는 require 해서 app 만 쓴다.
+if (require.main === module) {
+  server.listen(PORT, () => {
+    console.log(`🚀 WhereToPlay API 서버 실행 중: http://localhost:${PORT}`);
+    console.log('💬 Socket.io 실시간 채팅 활성화');
+  });
+}
+
+module.exports = { app, server, db };

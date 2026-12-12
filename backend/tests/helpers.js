@@ -31,7 +31,8 @@ const USERS = {
   admin: 7,
 };
 
-/** 임시 DB를 만들고 server.js 를 불러온다. 반환: { app, db, dbGet, dbRun, close } */
+/** 임시 DB를 만들고 server.js 를 불러온다. 반환: { app, server, db, dbGet, dbRun, close }
+ *  (server 는 포트를 열지 않은 상태 — 소켓 테스트에서만 직접 listen 한다) */
 function loadTestServer() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wtp-test-'));
   const dbPath = path.join(dir, 'test.db');
@@ -49,7 +50,7 @@ function loadTestServer() {
   jest.isolateModules(() => {
     mod = require('../server');
   });
-  const { app, db } = mod;
+  const { app, server, db } = mod;
 
   const dbGet = (sql, params = []) =>
     new Promise((resolve, reject) => db.get(sql, params, (err, row) => (err ? reject(err) : resolve(row))));
@@ -69,7 +70,7 @@ function loadTestServer() {
       });
     });
 
-  return { app, db, dbGet, dbRun, close };
+  return { app, server, db, dbGet, dbRun, close };
 }
 
 /** 해당 사용자로 로그인한 것과 같은 Authorization 헤더 값 */

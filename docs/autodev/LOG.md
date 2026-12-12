@@ -2,6 +2,21 @@
 
 최신 기록이 맨 위에 온다. 작업 규칙은 `RULES.md`를 본다.
 
+## 2026-12-12
+- 한 일: `server.js` 기능별 분리 1차. 동작은 바꾸지 않고 코드를 옮기기만 했다. `server.js`는 2,469줄 → 2,006줄.
+  - `backend/db.js`(신규): DB 연결, `club_roles` 마이그레이션 확인, `dbGet`/`dbAll`/`dbRun`/`dbTransaction`을 `createDb(DB_PATH)` 하나로 모았다. `server.js`는 `const { db, dbGet, ... } = createDb(DB_PATH)`로 받는다. 앞으로 나눌 라우트 파일도 이 헬퍼를 인자로 받으면 된다.
+  - `backend/routes/admin.js`(신규): 관리자 API 13개를 `createAdminRouter({ dbGet, dbAll, dbRun, parseNewVenue, onClubDeleted })`로 옮겼다(본문은 그대로, 들여쓰기만). 공유 함수는 전역에서 꺼내지 않고 인자로 넘기는 방식으로 정했다 — 파일이 무엇에 기대는지 맨 위에서 보인다.
+  - socket.io(`io`)는 `server.js`에 남기고, 관리자의 동호회 삭제 뒤 채팅방 정리는 `onClubDeleted` 콜백으로 넘겼다. 이 연결은 기존 테스트가 잡지 못해서, 실제 소켓으로 채팅방에 들어간 뒤 관리자가 동호회를 지우면 메시지를 못 보내는지 확인하는 테스트(`adminClubDeleteSocket.test.js`)를 추가했다. 콜백을 일부러 끊으면 실패하는 것도 확인했다(확인 후 원복). 이를 위해 `socket.io-client`를 백엔드 개발 의존성으로 넣고, `tests/helpers.js`가 `server`도 돌려주게 했다.
+  - 임시 DB로 `node server.js`를 실제로 띄워 공개 API 200, 관리자 API 비로그인 401, 없는 API 404를 확인했다.
+- 이유: 직전 회차의 "다음 할 일"(로드맵 1단계 넷째 항목의 1차 — 의존성이 적은 관리자 API부터). 분리가 남아 있어 체크박스는 아직 `[ ]`.
+- 변경 파일: backend/db.js(신규), backend/routes/admin.js(신규), backend/server.js, backend/tests/adminClubDeleteSocket.test.js(신규), backend/tests/helpers.js, backend/package.json, backend/package-lock.json
+- 테스트: 통과 — 백엔드 185개(기존 184 + 신규 1), 프론트엔드 124개.
+- 다음 할 일: `server.js` 분리 2차. 남은 구역은 장소·제보(127~222행), 인증(223~), 동호회·권한(306~762), 일정·참석(763~), 채팅 REST(1034~), 동호회 개설(1101~), 내 정보(1253~), 운영 CRUD(1430~), 회장 전용(1636~), 소켓(1910~). 2차로 의존성이 적은 **인증 + 내 정보(프로필·비밀번호)**를 `routes/auth.js`·`routes/users.js`로 옮기는 것을 권한다. `signToken`·`publicUser`·`EMAIL_RE`는 `backend/lib/` 같은 공용 파일로 빼고, `/api/users/me/schedules`는 일정 쪽 함수(`scheduleDto` 등)에 기대므로 일정 분리 때 함께 옮긴다. 인증 API는 테스트가 거의 없으니 옮기기 전에 회원가입·로그인·내 정보 수정 테스트를 먼저 몇 개 추가하고 시작하면 안전하다. 동호회 권한 함수(`getClubContext` 등)는 여러 구역이 함께 쓰므로 마지막에 `lib/clubAuth.js`로 뺀다.
+- 결정 필요: 없음
+- 제안:
+  - 기획서 "기술 구조"의 `server.js` 약 2,400줄, 폴더 구조(`backend/server.js: 모든 API`)는 분리가 끝나면 고쳐야 한다. 분리가 모두 끝난 회차에 고칠 내용을 로그에 정리해 두겠다(자동 작업은 체크박스만 바꾼다).
+  - 관리자 API를 옮기면서 보니 URL의 숫자 ID 검사 함수가 두 벌(`idParam` — 관리자, `idParamPlain` — 일정 운영)이다. 같은 일을 하므로 분리 막바지에 공용 함수 하나로 합치면 좋다.
+
 ## 2026-12-11
 - 한 일: 백엔드 권한 테스트 3차(관리자 API). 테스트 102개를 2개 파일로 추가했다(서버 코드는 바꾸지 않음). 이로써 로드맵 "백엔드 권한 테스트" 항목을 `[x]`로 표시했다.
   - 접근 권한(`adminAccess.test.js`): `/api/admin/*` 13개 API 전부에 대해 토큰 없음·다른 비밀키 토큰 401, 만료 토큰 401, 삭제된 계정 401, 일반 회원·동호회 회장·부회장 403, 관리자는 통과. 권한 없는 요청은 실제 ID로 보내고 DB가 그대로인지 확인. 관리자 권한을 해제하거나 새로 주면 이미 발급된 토큰에도 바로 반영됨.

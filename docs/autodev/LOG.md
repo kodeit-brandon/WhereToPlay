@@ -2,6 +2,24 @@
 
 최신 기록이 맨 위에 온다. 작업 규칙은 `RULES.md`를 본다.
 
+## 2026-12-15
+- 한 일: `server.js` 기능별 분리 2차(인증 + 내 정보). 동작은 바꾸지 않고 코드를 옮기기만 했다. `server.js`는 2,005줄 → 1,861줄.
+  - 옮기기 전에 테스트를 먼저 추가했다: `auth.test.js`(가입·로그인·내 정보 조회 26개)와 `usersMe.test.js`(프로필 수정·비밀번호 변경 23개). 이메일 소문자 처리, 본문의 `is_admin`·`email`이 무시되는지, 틀린 비밀번호와 없는 이메일이 같은 401 메시지인지, 비밀번호가 bcrypt 해시로 저장되는지, 지워진 계정 토큰 처리 등. 옮기기 전 코드에서 모두 통과한 것을 확인하고 따로 커밋했다.
+  - `backend/lib/users.js`(신규): `createSignToken(secret, expiresIn)`, `publicUser`, `EMAIL_RE`, `BCRYPT_ROUNDS`. `server.js`는 `signToken = createSignToken(JWT_SECRET, JWT_EXPIRES_IN)`을 만들어 라우터에 넘긴다.
+  - `backend/routes/auth.js`(신규): `/api/auth` 3개(register, login, me)를 `createAuthRouter({ dbGet, dbRun, signToken })`로.
+  - `backend/routes/users.js`(신규): `PUT /api/users/me`, `PUT /api/users/me/password`를 `createUsersRouter({ dbGet, dbRun, signToken })`로. `GET /api/users/me/schedules`는 일정 함수(`RSVP_RESPONSES` 등)에 기대므로 `server.js`에 남겼다. 그래서 이 라우터는 `router.use(authMiddleware)`를 쓰지 않고 라우트마다 붙였다(쓰면 남은 라우트·없는 주소까지 먼저 401이 된다).
+  - 라우터 연결 확인 테스트 4개 추가(남은 내 일정 API 200·401, `/api/users`·`/api/auth`의 없는 주소 404). 두 라우터 연결을 끊으면 48개, 라우터에 `use(authMiddleware)`를 걸면 1개가 실패하는 것을 확인했다(확인 후 원복).
+  - 임시 DB로 `node server.js`를 실제로 띄워 로그인·내 정보·프로필 수정·내 일정·가입·종목 목록이 정상 응답하는 것을 확인했다.
+- 이유: 직전 회차의 "다음 할 일"(로드맵 1단계 넷째 항목의 2차 — 인증 + 내 정보). 분리가 남아 있어 체크박스는 아직 `[ ]`. 12-15 밤 루틴 회차는 저장소 푸시 권한 문제로 실패해 그때 만든 테스트가 남지 않았고, 이번 회차에서 같은 범위를 다시 만들었다.
+- 변경 파일: backend/lib/users.js(신규), backend/routes/auth.js(신규), backend/routes/users.js(신규), backend/server.js, backend/tests/auth.test.js(신규), backend/tests/usersMe.test.js(신규)
+- 테스트: 통과 — 백엔드 238개(기존 185 + 신규 53), 프론트엔드 124개.
+- 다음 할 일: `server.js` 분리 3차. 남은 구역은 장소·제보, 동호회·권한, 일정·참석, 채팅 REST, 동호회 개설, 번개(`/api/meetups`), 운영 CRUD, 회장 전용, 소켓. 3차로 **장소·제보**(`/api/sports`, `/api/venues` GET·POST, `parseNewVenue` 등)를 `routes/venues.js`로 옮기는 것을 권한다. `parseNewVenue`는 관리자 라우터도 쓰므로 `lib/venues.js`로 빼서 두 곳이 같이 쓰게 한다. 장소 API 테스트가 적으면 먼저 몇 개 추가하고 시작한다. 그 다음이 일정·참석(+ `/api/users/me/schedules`), 마지막이 동호회 권한 함수(`lib/clubAuth.js`).
+- 결정 필요: 없음
+- 제안:
+  - 가입은 비밀번호 길이 상한이 없는데 비밀번호 변경은 72자로 막는다. bcrypt는 72바이트 뒤를 버리므로, 가입 때 72자보다 긴 비밀번호를 쓰면 앞 72바이트만 맞아도 로그인된다. 가입에도 같은 상한을 두면 좋겠다(이번 회차는 동작을 바꾸지 않는 분리라 테스트에 넣지 않았다).
+  - 지워진 계정의 토큰으로 요청하면 `GET /api/auth/me`는 404, `PUT /api/users/me`와 비밀번호 변경은 401로 다르다. 프론트엔드가 둘 다 "다시 로그인"으로 처리하는지 확인하고, 하나로 맞추면 좋겠다.
+  - 가입 때 닉네임은 앞뒤 공백만 지우는데, 프로필 수정은 연속 공백도 하나로 줄인다. 같은 규칙으로 맞추면 좋겠다.
+
 ## 2026-12-12
 - 한 일: `server.js` 기능별 분리 1차. 동작은 바꾸지 않고 코드를 옮기기만 했다. `server.js`는 2,469줄 → 2,006줄.
   - `backend/db.js`(신규): DB 연결, `club_roles` 마이그레이션 확인, `dbGet`/`dbAll`/`dbRun`/`dbTransaction`을 `createDb(DB_PATH)` 하나로 모았다. `server.js`는 `const { db, dbGet, ... } = createDb(DB_PATH)`로 받는다. 앞으로 나눌 라우트 파일도 이 헬퍼를 인자로 받으면 된다.

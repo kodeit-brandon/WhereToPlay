@@ -4,7 +4,7 @@
 
 ## 2026-12-15
 - 한 일: `server.js` 기능별 분리 2차(인증 + 내 정보). 동작은 바꾸지 않고 코드를 옮기기만 했다. `server.js`는 2,005줄 → 1,861줄.
-  - 옮기기 전에 테스트를 먼저 추가했다: `auth.test.js`(가입·로그인·내 정보 조회 26개)와 `usersMe.test.js`(프로필 수정·비밀번호 변경 23개). 이메일 소문자 처리, 본문의 `is_admin`·`email`이 무시되는지, 틀린 비밀번호와 없는 이메일이 같은 401 메시지인지, 비밀번호가 bcrypt 해시로 저장되는지, 지워진 계정 토큰 처리 등. 옮기기 전 코드에서 모두 통과한 것을 확인하고 따로 커밋했다.
+  - 옮기기 전에 테스트를 먼저 추가했다: `auth.test.js`(가입·로그인·내 정보 조회 25개)와 `usersMe.test.js`(프로필 수정·비밀번호 변경 24개). 이메일 소문자 처리, 본문의 `is_admin`·`email`이 무시되는지, 틀린 비밀번호와 없는 이메일이 같은 401 메시지인지, 비밀번호가 bcrypt 해시로 저장되는지, 지워진 계정 토큰 처리 등. 옮기기 전 코드에서 모두 통과한 것을 확인하고 따로 커밋했다.
   - `backend/lib/users.js`(신규): `createSignToken(secret, expiresIn)`, `publicUser`, `EMAIL_RE`, `BCRYPT_ROUNDS`. `server.js`는 `signToken = createSignToken(JWT_SECRET, JWT_EXPIRES_IN)`을 만들어 라우터에 넘긴다.
   - `backend/routes/auth.js`(신규): `/api/auth` 3개(register, login, me)를 `createAuthRouter({ dbGet, dbRun, signToken })`로.
   - `backend/routes/users.js`(신규): `PUT /api/users/me`, `PUT /api/users/me/password`를 `createUsersRouter({ dbGet, dbRun, signToken })`로. `GET /api/users/me/schedules`는 일정 함수(`RSVP_RESPONSES` 등)에 기대므로 `server.js`에 남겼다. 그래서 이 라우터는 `router.use(authMiddleware)`를 쓰지 않고 라우트마다 붙였다(쓰면 남은 라우트·없는 주소까지 먼저 401이 된다).

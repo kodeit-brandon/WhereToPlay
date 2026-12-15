@@ -169,3 +169,21 @@ describe('PUT /api/users/me/password', () => {
     expect(res.status).toBe(401);
   });
 });
+
+describe('/api/users 라우터 연결 (routes/users.js 와 server.js 에 남은 라우트가 함께 동작)', () => {
+  test('server.js 에 남은 GET /api/users/me/schedules 는 그대로 동작한다', async () => {
+    const res = await request(app).get('/api/users/me/schedules').set('Authorization', authHeader(USERS.yuna));
+    expect(res.status).toBe(200);
+    expect(Array.isArray(res.body.schedules)).toBe(true);
+  });
+
+  test('GET /api/users/me/schedules 도 로그인하지 않으면 401', async () => {
+    const res = await request(app).get('/api/users/me/schedules');
+    expect(res.status).toBe(401);
+  });
+
+  test('없는 주소는 401이 아니라 404 (라우터가 다른 주소까지 막지 않음)', async () => {
+    const res = await request(app).get('/api/users/unknown');
+    expect(res.status).toBe(404);
+  });
+});

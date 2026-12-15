@@ -4,18 +4,19 @@ const http = require('http');
 const express = require('express');
 const cors = require('cors');
 const { Server: SocketServer } = require('socket.io');
-const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const authMiddleware = require('./middleware/authMiddleware');
 const { optionalAuth } = authMiddleware;
 const createDb = require('./db');
 const createAdminRouter = require('./routes/admin');
+const createAuthRouter = require('./routes/auth');
+const createUsersRouter = require('./routes/users');
+const { createSignToken } = require('./lib/users');
 
 const PORT = process.env.PORT || 5001;
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'wheretoplay.db');
 const JWT_SECRET = process.env.JWT_SECRET;
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d';
-const BCRYPT_ROUNDS = 10;
 
 if (!JWT_SECRET) {
   console.error('❌ JWT_SECRET 환경변수가 없습니다. backend/.env 에 설정하세요 (.env.example 참고).');
@@ -24,23 +25,7 @@ if (!JWT_SECRET) {
 
 const { db, dbGet, dbAll, dbRun, dbTransaction } = createDb(DB_PATH);
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-const signToken = (user) =>
-  jwt.sign({ userId: user.id, email: user.email, nickname: user.nickname }, JWT_SECRET, {
-    expiresIn: JWT_EXPIRES_IN,
-  });
-
-const publicUser = (u) => ({
-  id: u.id,
-  email: u.email,
-  nickname: u.nickname,
-  phone: u.phone,
-  profile_image: u.profile_image,
-  bio: u.bio,
-  is_admin: u.is_admin === 1,
-  created_at: u.created_at,
-});
+const signToken = createSignToken(JWT_SECRET, JWT_EXPIRES_IN);
 
 const app = express();
 app.use(cors());
@@ -223,84 +208,7 @@ app.post('/api/venues', authMiddleware, async (req, res) => {
 /* 인증                                                                */
 /* ------------------------------------------------------------------ */
 
-/**
- * POST /api/auth/register
- * Body: { email, password, nickname, phone? }
- * 201 → { token, user }
- */
-app.post('/api/auth/register', async (req, res) => {
-  const email = String(req.body?.email || '').trim().toLowerCase();
-  const password = String(req.body?.password || '');
-  const nickname = String(req.body?.nickname || '').trim();
-  const phone = req.body?.phone ? String(req.body.phone).trim() : null;
-
-  if (!EMAIL_RE.test(email)) {
-    return res.status(400).json({ error: '올바른 이메일 형식이 아닙니다.' });
-  }
-  if (password.length < 8) {
-    return res.status(400).json({ error: '비밀번호는 8자 이상이어야 합니다.' });
-  }
-  if (!nickname || nickname.length > 20) {
-    return res.status(400).json({ error: '닉네임은 1~20자로 입력해 주세요.' });
-  }
-
-  const exists = await dbGet('SELECT id FROM users WHERE email = ?', [email]);
-  if (exists) {
-    return res.status(409).json({ error: '이미 가입된 이메일입니다.' });
-  }
-
-  const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
-  try {
-    const { lastID } = await dbRun(
-      'INSERT INTO users (email, password_hash, nickname, phone) VALUES (?, ?, ?, ?)',
-      [email, passwordHash, nickname, phone]
-    );
-    const user = await dbGet('SELECT * FROM users WHERE id = ?', [lastID]);
-    return res.status(201).json({ token: signToken(user), user: publicUser(user) });
-  } catch (err) {
-    // 동시에 같은 이메일로 가입한 경우 UNIQUE 제약 위반
-    if (err.code === 'SQLITE_CONSTRAINT') {
-      return res.status(409).json({ error: '이미 가입된 이메일입니다.' });
-    }
-    throw err;
-  }
-});
-
-/**
- * POST /api/auth/login
- * Body: { email, password }
- * 200 → { token, user }
- */
-app.post('/api/auth/login', async (req, res) => {
-  const email = String(req.body?.email || '').trim().toLowerCase();
-  const password = String(req.body?.password || '');
-
-  if (!email || !password) {
-    return res.status(400).json({ error: '이메일과 비밀번호를 입력해 주세요.' });
-  }
-
-  const user = await dbGet('SELECT * FROM users WHERE email = ?', [email]);
-  // bcrypt 해시가 아닌 값(더미 데이터 등)은 비교하지 않고 실패 처리
-  const ok = user && user.password_hash.startsWith('$2') && (await bcrypt.compare(password, user.password_hash));
-  if (!ok) {
-    // 이메일 존재 여부를 노출하지 않도록 같은 메시지 사용
-    return res.status(401).json({ error: '이메일 또는 비밀번호가 올바르지 않습니다.' });
-  }
-
-  return res.json({ token: signToken(user), user: publicUser(user) });
-});
-
-/**
- * GET /api/auth/me  (인증 필요)
- * authMiddleware 사용 예시 겸 현재 로그인한 사용자 정보 조회
- */
-app.get('/api/auth/me', authMiddleware, async (req, res) => {
-  const user = await dbGet('SELECT * FROM users WHERE id = ?', [req.user.id]);
-  if (!user) {
-    return res.status(404).json({ error: '사용자를 찾을 수 없습니다.' });
-  }
-  return res.json({ user: publicUser(user) });
-});
+app.use('/api/auth', createAuthRouter({ dbGet, dbRun, signToken })); // routes/auth.js
 
 /* ------------------------------------------------------------------ */
 /* 동호회                                                              */
@@ -1253,60 +1161,8 @@ app.post('/api/clubs', authMiddleware, async (req, res) => {
 /* 내 정보: 프로필 수정 / 비밀번호 변경 / 내 일정 모아보기               */
 /* ------------------------------------------------------------------ */
 
-const NICKNAME_MAX = 20;
-const BIO_MAX = 100;
-
-/**
- * PUT /api/users/me  (인증 필요)
- * Body: { nickname?, bio? }  — bio 를 빈 문자열/null 로 보내면 소개를 지운다
- * 닉네임이 바뀌면 토큰에 담긴 닉네임도 맞추기 위해 새 토큰을 함께 준다.
- * 200 → { message, user, token }
- */
-app.put('/api/users/me', authMiddleware, async (req, res) => {
-  const me = await dbGet('SELECT * FROM users WHERE id = ?', [req.user.id]);
-  if (!me) return res.status(401).json({ error: '유효하지 않은 사용자입니다. 다시 로그인해 주세요.' });
-
-  const b = req.body || {};
-  const has = (k) => Object.prototype.hasOwnProperty.call(b, k);
-  if (!has('nickname') && !has('bio')) return res.status(400).json({ error: '수정할 내용이 없습니다.' });
-
-  // 연속 공백은 하나로, 앞뒤 공백 제거
-  const nickname = has('nickname') ? String(b.nickname ?? '').replace(/\s+/g, ' ').trim() : me.nickname;
-  const bio = has('bio') ? (b.bio == null ? '' : String(b.bio).trim()) : me.bio || '';
-
-  if (!nickname) return res.status(400).json({ error: '닉네임을 입력해 주세요. 공백만으로는 만들 수 없어요.' });
-  if (nickname.length > NICKNAME_MAX) return res.status(400).json({ error: `닉네임은 ${NICKNAME_MAX}자 이내로 입력해 주세요.` });
-  if (bio.length > BIO_MAX) return res.status(400).json({ error: `한 줄 소개는 ${BIO_MAX}자 이내로 입력해 주세요.` });
-
-  await dbRun('UPDATE users SET nickname = ?, bio = ? WHERE id = ?', [nickname, bio || null, me.id]);
-  const user = await dbGet('SELECT * FROM users WHERE id = ?', [me.id]);
-  return res.json({ message: '프로필을 저장했습니다.', user: publicUser(user), token: signToken(user) });
-});
-
-/**
- * PUT /api/users/me/password  (인증 필요)
- * Body: { current_password, new_password }
- * 현재 비밀번호가 틀리면 400 (401은 '로그인 만료'로 쓰이므로 구분)
- */
-app.put('/api/users/me/password', authMiddleware, async (req, res) => {
-  const current = String(req.body?.current_password ?? '');
-  const next = String(req.body?.new_password ?? '');
-  if (!current || !next) return res.status(400).json({ error: '현재 비밀번호와 새 비밀번호를 입력해 주세요.' });
-  if (next.length < 8) return res.status(400).json({ error: '새 비밀번호는 8자 이상이어야 합니다.' });
-  if (next.length > 72) return res.status(400).json({ error: '새 비밀번호는 72자 이하로 입력해 주세요.' }); // bcrypt 한계
-
-  const me = await dbGet('SELECT id, password_hash FROM users WHERE id = ?', [req.user.id]);
-  if (!me) return res.status(401).json({ error: '유효하지 않은 사용자입니다. 다시 로그인해 주세요.' });
-
-  const ok = me.password_hash.startsWith('$2') && (await bcrypt.compare(current, me.password_hash));
-  if (!ok) return res.status(400).json({ error: '현재 비밀번호가 올바르지 않습니다.', field: 'current_password' });
-  if (await bcrypt.compare(next, me.password_hash)) {
-    return res.status(400).json({ error: '새 비밀번호가 현재 비밀번호와 같아요.', field: 'new_password' });
-  }
-
-  await dbRun('UPDATE users SET password_hash = ? WHERE id = ?', [await bcrypt.hash(next, BCRYPT_ROUNDS), me.id]);
-  return res.json({ message: '비밀번호를 변경했습니다.' });
-});
+// 프로필 수정·비밀번호 변경 (routes/users.js). 내 일정 모아보기는 아래에 남아 있다.
+app.use('/api/users', createUsersRouter({ dbGet, dbRun, signToken }));
 
 /**
  * GET /api/meetups?days=7&limit=20  (로그인 불필요 — 홈 화면 번개 모임 카드용)

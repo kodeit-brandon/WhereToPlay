@@ -173,3 +173,10 @@ describe('GET /api/auth/me', () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe('/api/auth 라우터 연결', () => {
+  test('없는 주소는 404', async () => {
+    const res = await request(app).post('/api/auth/unknown').send({});
+    expect(res.status).toBe(404);
+  });
+});

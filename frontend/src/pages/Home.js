@@ -8,12 +8,14 @@ import MeetupCarousel from '../components/MeetupCarousel';
 import VenueList from '../components/VenueList';
 import BottomNav from '../components/BottomNav';
 import { useUserLocation } from '../location/locationStore';
-import { withDistance } from '../location/geo';
+import { boundsAround, withDistance } from '../location/geo';
 import { fetchMeetups } from '../api/meetups';
 import { toMeetupCard } from '../utils/meetups';
 
 const API_BASE = process.env.REACT_APP_API_BASE || 'http://localhost:5001';
 const MAX_MEETUP_CARDS = 10;
+// 홈의 '주변 장소'는 설정한 동네 반경 안의 장소만 받는다 (전국 데이터를 한 번에 받지 않기 위해)
+const NEARBY_RADIUS_KM = 15;
 
 export default function Home() {
   const [venues, setVenues] = useState([]);
@@ -43,10 +45,16 @@ export default function Home() {
     };
   }, []);
 
+  // 설정한 동네 기준 가까운 순 (각 장소에 distance(km)가 붙는다)
+  const userLocation = useUserLocation();
+  const nearbyBounds = useMemo(() => boundsAround(userLocation, NEARBY_RADIUS_KM), [userLocation]);
+
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
+    setError(null);
     axios
-      .get(`${API_BASE}/api/venues`)
+      .get(`${API_BASE}/api/venues`, { params: nearbyBounds ? { bounds: nearbyBounds } : {} })
       .then((res) => {
         if (!cancelled) setVenues(res.data);
       })
@@ -60,10 +68,8 @@ export default function Home() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [nearbyBounds]);
 
-  // 설정한 동네 기준 가까운 순 (각 장소에 distance(km)가 붙는다)
-  const userLocation = useUserLocation();
   const nearVenues = useMemo(() => withDistance(venues, userLocation), [venues, userLocation]);
   // 번개 모임도 설정한 동네 기준 가까운 순 (같은 거리면 서버가 준 시작 시각 순)
   const meetups = useMemo(

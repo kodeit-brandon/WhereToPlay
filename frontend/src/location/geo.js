@@ -41,6 +41,29 @@ export function withDistance(items, origin) {
     .map(({ item }) => item);
 }
 
+/**
+ * 중심 좌표에서 반경 radiusKm 정도를 덮는 사각 영역.
+ * 장소 목록 API 의 bounds 파라미터 형식 'swLat,swLng,neLat,neLng' 문자열로 돌려준다.
+ * 지도를 쓸 수 없을 때(카카오맵 로드 실패)나 홈 화면처럼 지도가 없는 곳에서 쓴다.
+ */
+export function boundsAround(center, radiusKm) {
+  if (!hasCoords(center) || !(radiusKm > 0)) return '';
+  const dLat = radiusKm / 111.32;
+  const dLng = radiusKm / (111.32 * Math.max(0.01, Math.cos(toRad(center.lat))));
+  return formatBounds({
+    swLat: center.lat - dLat,
+    swLng: center.lng - dLng,
+    neLat: center.lat + dLat,
+    neLng: center.lng + dLng,
+  });
+}
+
+/** { swLat, swLng, neLat, neLng } → 'swLat,swLng,neLat,neLng' (소수 넷째 자리, 약 10m 단위) */
+export function formatBounds({ swLat, swLng, neLat, neLng }) {
+  const r = (n) => Math.round(n * 1e4) / 1e4;
+  return [r(swLat), r(swLng), r(neLat), r(neLng)].join(',');
+}
+
 /* ---------------- 카카오 지역 변환 ---------------- */
 
 const LOAD_TIMEOUT_MS = 8000;

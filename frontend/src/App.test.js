@@ -110,6 +110,21 @@ test('메인 화면의 주요 섹션과 API 데이터를 보여준다', async ()
   expect(await screen.findByRole('heading', { name: '잠실 배드민턴 체육관' })).toBeInTheDocument();
 });
 
+test('메인 화면은 설정한 동네 반경 안의 장소만 서버에 요청한다 (bounds)', async () => {
+  renderApp();
+  await screen.findByRole('heading', { name: '잠실 배드민턴 체육관' });
+  const call = axios.get.mock.calls.find(([u, opts]) => u === 'http://localhost:5001/api/venues' && opts?.params?.bounds);
+  expect(call).toBeTruthy();
+  const [swLat, swLng, neLat, neLng] = call[1].params.bounds.split(',').map(Number);
+  // 기본 동네(잠실 37.5133, 127.1001)를 가운데에 두고 위아래·양옆으로 넓힌 사각형
+  expect(swLat).toBeLessThan(37.5133);
+  expect(neLat).toBeGreaterThan(37.5133);
+  expect(swLng).toBeLessThan(127.1001);
+  expect(neLng).toBeGreaterThan(127.1001);
+  expect(neLat - swLat).toBeGreaterThan(0.2);
+  expect(neLat - swLat).toBeLessThan(0.3);
+});
+
 test('카테고리를 누르면 해당 종목 장소만 보여준다', async () => {
   renderApp();
   await screen.findByRole('heading', { name: '성수 루프탑 풋살장' });
@@ -1887,10 +1902,59 @@ describe('탐색: 풀스크린 지도 + 플로팅 검색·종목 칩 + 바텀시
     expect(screen.queryByRole('region', { name: /요약/ })).not.toBeInTheDocument();
 
     // 필터를 바꾸면 핀도 다시 그려진다
+    mapState.map.setCenter(new window.kakao.maps.LatLng(37.5, 127.0)); // 사용자가 지도를 옮겨 둔 상태
     fireEvent.click(within(screen.getByRole('group', { name: '종목 필터' })).getByRole('button', { name: /풋살/ }));
     await waitFor(() => expect(screen.queryByRole('button', { name: '잠실 배드민턴 체육관 지도 핀' })).not.toBeInTheDocument());
     expect(screen.getByRole('button', { name: '성수 루프탑 풋살장 지도 핀' })).toBeInTheDocument();
-    expect(mapState.map.center.getLat()).toBe(37.5445); // 결과가 하나면 그 장소로
+    // 종목 필터는 지금 보이는 지도 영역 안에서만 거르므로 지도를 옮기지 않는다
+    expect(mapState.map.center.getLat()).toBe(37.5);
+    expect(mapState.bounds).toBeNull();
+
+    // 검색어는 전국에서 찾으므로 결과가 하나면 그 장소로 옮긴다
+    fireEvent.change(screen.getByLabelText('장소명·지역·동호회명 검색'), { target: { value: '성수' } });
+    await waitFor(() => expect(mapState.map.center.getLat()).toBe(37.5445));
+  });
+
+  test('지도에 보이는 영역(bounds)만 서버에 요청하고, 지도를 옮기면 그 영역으로 다시 불러온다', async () => {
+    installFakeKakaoMap();
+    renderApp('/explore');
+    await screen.findByRole('button', { name: '잠실 배드민턴 체육관 지도 핀' });
+    const venueUrls = () => axios.get.mock.calls.map(([u]) => u).filter((u) => u.includes('/api/venues?'));
+    // 지도가 영역을 알려 주기 전에는 설정한 동네(잠실) 반경으로 요청한다
+    const first = new URLSearchParams(venueUrls()[0].split('?')[1]).get('bounds').split(',').map(Number);
+    expect(first).toHaveLength(4);
+    expect(first[0]).toBeLessThan(37.5133);
+    expect(first[2]).toBeGreaterThan(37.5133);
+    expect(first[1]).toBeLessThan(127.1001);
+    expect(first[3]).toBeGreaterThan(127.1001);
+
+    // 지도를 옮기고 멈추면(idle) 보이는 영역으로 다시 요청한다
+    const { LatLng } = window.kakao.maps;
+    mapState.map.getBounds = () => ({
+      getSouthWest: () => new LatLng(37.123456, 126.9),
+      getNorthEast: () => new LatLng(37.2, 127.0),
+    });
+    act(() => mapState.listeners.idle());
+    await waitFor(() => expect(venueUrls().at(-1)).toContain(`bounds=${encodeURIComponent('37.1235,126.9,37.2,127')}`));
+    const calls = venueUrls().length;
+    // 같은 영역이면 다시 요청하지 않는다
+    act(() => mapState.listeners.idle());
+    expect(venueUrls()).toHaveLength(calls);
+
+    // 검색어가 있으면 영역과 상관없이 전국에서 찾는다
+    fireEvent.change(screen.getByLabelText('장소명·지역·동호회명 검색'), { target: { value: '잠실' } });
+    await waitFor(() => expect(venueUrls().at(-1)).toContain(`q=${encodeURIComponent('잠실')}`));
+    expect(venueUrls().at(-1)).not.toContain('bounds=');
+  });
+
+  test('서버가 개수 한도에서 잘랐다고 알려 주면 지도를 확대하라는 안내가 보인다', async () => {
+    axios.get.mockImplementation((url) => {
+      if (url.endsWith('/api/auth/me')) return Promise.resolve({ data: { user: ME } });
+      if (url.includes('/api/venues')) return Promise.resolve({ data: EXPLORE_VENUES, headers: { 'x-venues-truncated': '1' } });
+      return Promise.resolve({ data: [] });
+    });
+    renderApp('/explore');
+    expect(await screen.findByText('장소가 많아 일부만 보여요. 지도를 확대해 보세요.')).toBeInTheDocument();
   });
 
   test('요약 카드의 동호회를 누르면 장소 메뉴판으로 가서 그 동호회가 강조된다', async () => {

@@ -23,6 +23,21 @@ const { optionalAuth } = authMiddleware;
 const { MAX_PENDING_REPORTS } = require('../lib/venues');
 const { RECRUIT_STATUS_LABEL } = require('../lib/clubs');
 
+const DEFAULT_LIST_LIMIT = 300;
+const MAX_LIST_LIMIT = 500;
+
+/** 'swLat,swLng,neLat,neLng' → { swLat, swLng, neLat, neLng } | null (위도 -90~90, 경도 -180~180, 남서 ≤ 북동) */
+function parseBounds(raw) {
+  if (typeof raw !== 'string') return null;
+  const parts = raw.split(',').map((x) => x.trim());
+  if (parts.length !== 4 || parts.some((x) => x === '')) return null;
+  const [swLat, swLng, neLat, neLng] = parts.map(Number);
+  if (![swLat, swLng, neLat, neLng].every(Number.isFinite)) return null;
+  if (swLat < -90 || neLat > 90 || swLng < -180 || neLng > 180) return null;
+  if (swLat > neLat || swLng > neLng) return null;
+  return { swLat, swLng, neLat, neLng };
+}
+
 function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
   const { parseNewVenue, findNearbyVenue, countPendingReports, insertPendingVenue } = venueHelpers;
   const router = express.Router();
@@ -34,6 +49,9 @@ function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
    * Query (선택)
    *   sport=배드민턴          종목 (정확히 일치)
    *   q=잠실                  검색어 — 장소명·주소·동호회명 중 하나라도 포함되면 매칭
+   *   bounds=남서위도,남서경도,북동위도,북동경도   지도에 보이는 영역 안의 장소만 (예: 37.49,127.05,37.53,127.12)
+   *   limit=300               최대 개수 (1~500). bounds 나 q 를 보낼 때 기본 300, 둘 다 없으면 제한 없음(예전 동작)
+   * 개수가 limit 를 넘으면 limit 개만 주고 응답 헤더 X-Venues-Truncated: 1 을 붙인다 (지도를 확대하라고 안내).
    * 로그인 토큰을 보내면 각 동호회의 내 가입 상태(my_status)도 포함된다.
    * 200 → [{ id, name, sport, address, lat, lng, phone, description, image_url, club_count,
    *          clubs: [{ id, name, description, recruit_status, member_count, max_members, is_public, my_status }] }]
@@ -43,6 +61,23 @@ function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
     const q = req.query.q ? String(req.query.q).trim().slice(0, 50) : '';
     const where = ["v.status = 'approved'"];
     const params = [];
+    let limit = null;
+    if (req.query.bounds !== undefined) {
+      const bounds = parseBounds(req.query.bounds);
+      if (!bounds) {
+        return res.status(400).json({ error: 'bounds 는 남서위도,남서경도,북동위도,북동경도 숫자 4개로 보내 주세요.' });
+      }
+      where.push('v.lat BETWEEN ? AND ? AND v.lng BETWEEN ? AND ?');
+      params.push(bounds.swLat, bounds.neLat, bounds.swLng, bounds.neLng);
+      limit = DEFAULT_LIST_LIMIT;
+    }
+    if (req.query.limit !== undefined) {
+      const n = Number(req.query.limit);
+      if (!Number.isInteger(n) || n < 1 || n > MAX_LIST_LIMIT) {
+        return res.status(400).json({ error: `limit 는 1~${MAX_LIST_LIMIT} 사이의 정수로 보내 주세요.` });
+      }
+      limit = n;
+    }
     if (sport) {
       where.push('v.sport = ?');
       params.push(sport);
@@ -52,6 +87,7 @@ function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
       where.push(`(v.name ILIKE ? ESCAPE '\\' OR v.address ILIKE ? ESCAPE '\\'
                    OR EXISTS (SELECT 1 FROM clubs cq WHERE cq.venue_id = v.id AND cq.name ILIKE ? ESCAPE '\\'))`);
       params.push(like, like, like);
+      limit = limit ?? DEFAULT_LIST_LIMIT;
     }
 
     const venues = await dbAll(
@@ -59,9 +95,14 @@ function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
               (SELECT COUNT(*) FROM clubs c WHERE c.venue_id = v.id) AS club_count
        FROM venues v
        WHERE ${where.join(' AND ')}
-       ORDER BY v.id`,
-      params
+       ORDER BY v.id
+       ${limit ? 'LIMIT ?' : ''}`,
+      limit ? [...params, limit + 1] : params
     );
+    if (limit && venues.length > limit) {
+      venues.length = limit;
+      res.set('X-Venues-Truncated', '1');
+    }
     if (venues.length === 0) return res.json([]);
 
     // 장소별 동호회 목록을 한 번에 가져와서 묶는다 (N+1 쿼리 방지)

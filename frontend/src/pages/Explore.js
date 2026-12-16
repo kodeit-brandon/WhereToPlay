@@ -8,7 +8,7 @@ import { errorMessage } from '../api/auth';
 import { useSports } from '../sports/sportsStore';
 import SportIcon, { SportBadge, SportIconTile, sportTone } from '../components/SportIcon';
 import { useUserLocation } from '../location/locationStore';
-import { formatDistance, withDistance } from '../location/geo';
+import { boundsAround, formatDistance, withDistance } from '../location/geo';
 
 /** 설정한 동네에서의 거리 (좌표가 없으면 표시 안 함) */
 function Distance({ km, className = '' }) {
@@ -17,6 +17,8 @@ function Distance({ km, className = '' }) {
 }
 
 const DEBOUNCE_MS = 250;
+// 지도가 영역을 알려 주기 전(또는 지도를 못 쓸 때) 쓸 기본 범위: 설정한 동네 반경
+const FALLBACK_RADIUS_KM = 5;
 const NAV_HEIGHT = 64; // 하단 탭바 높이(h-16)
 const DRAG_THRESHOLD = 40; // 이만큼 끌면 시트를 펼치거나 접는다
 
@@ -188,7 +190,11 @@ export default function Explore() {
   // 설정한 동네 기준 가까운 순 + 거리(km)
   const userLocation = useUserLocation();
   const venues = useMemo(() => rawVenues && withDistance(rawVenues, userLocation), [rawVenues, userLocation]);
-  const filtering = Boolean(q) || sport !== '전체';
+  // 지도에 보이는 영역 'swLat,swLng,neLat,neLng'. 지도가 알려 주기 전에는 동네 반경으로 시작한다.
+  const fallbackBounds = useMemo(() => boundsAround(userLocation, FALLBACK_RADIUS_KM), [userLocation]);
+  const [mapBounds, setMapBounds] = useState(null);
+  const bounds = mapBounds || fallbackBounds;
+  const [truncated, setTruncated] = useState(false);
   const [error, setError] = useState('');
   const [selectedId, setSelectedId] = useState(null);
   const [dragY, setDragY] = useState(0);
@@ -214,18 +220,22 @@ export default function Explore() {
     return () => clearTimeout(t);
   }, [input, q, updateParams]);
 
-  // 필터가 바뀔 때마다 서버 검색 (늦게 도착한 이전 응답은 무시)
+  // 필터나 지도 영역이 바뀔 때마다 서버 검색 (늦게 도착한 이전 응답은 무시)
+  // - 검색어가 없으면 지도에 보이는 영역 안의 장소만 받는다
+  // - 검색어가 있으면 전국에서 찾고(서버가 개수를 제한), 지도를 결과에 맞춘다
+  const requestBounds = q ? '' : bounds;
   useEffect(() => {
     const seq = ++reqSeq.current;
     setError('');
-    searchVenues({ sport: sport === '전체' ? '' : sport, q })
-      .then((list) => {
+    searchVenues({ sport: sport === '전체' ? '' : sport, q, bounds: requestBounds })
+      .then(({ venues: list, truncated: cut }) => {
         if (seq !== reqSeq.current) return;
         setVenues(list);
+        setTruncated(cut);
         setSelectedId((id) => (list.some((v) => v.id === id) ? id : null));
       })
       .catch((err) => seq === reqSeq.current && setError(errorMessage(err, '장소를 불러오지 못했어요.')));
-  }, [sport, q]);
+  }, [sport, q, requestBounds]);
 
   const selected = venues?.find((v) => v.id === selectedId);
   const mode = selected ? 'summary' : expanded ? 'list' : 'peek';
@@ -307,7 +317,8 @@ export default function Explore() {
             onSelect={selectVenue}
             onFallback={() => setExpanded(true)}
             center={userLocation}
-            fitToVenues={filtering}
+            fitToVenues={Boolean(q)}
+            onBoundsChange={setMapBounds}
             locateBottom={mode === 'list' ? null : sheetHeight + 16}
             className="h-full w-full"
           />
@@ -402,6 +413,11 @@ export default function Explore() {
                   <b className="font-semibold text-gray-700">{userLocation.label}</b> 기준 가까운 순
                   {mode === 'peek' && ' · 위로 올려 목록 보기'}
                 </p>
+                {truncated && (
+                  <p className="mt-0.5 text-xs text-orange-600">
+                    {q ? '결과가 많아 일부만 보여요. 검색어를 더 자세히 적어 보세요.' : '장소가 많아 일부만 보여요. 지도를 확대해 보세요.'}
+                  </p>
+                )}
               </div>
 
               {mode === 'list' && (

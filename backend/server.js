@@ -42,7 +42,8 @@ const { dbGet, dbAll, dbRun, dbTransaction } = db;
 const signToken = createSignToken(JWT_SECRET, JWT_EXPIRES_IN);
 
 const app = express();
-app.use(cors());
+// 프론트엔드가 다른 주소(포트)에서 읽어야 하는 응답 헤더는 여기서 열어 준다
+app.use(cors({ exposedHeaders: ['X-Venues-Truncated'] }));
 app.use(express.json());
 
 /* ------------------------------------------------------------------ */

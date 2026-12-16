@@ -2,6 +2,18 @@
 
 최신 기록이 맨 위에 온다. 작업 규칙은 `RULES.md`를 본다.
 
+## 2026-12-16 (추가 회차 3: 지도 영역만 불러오기)
+- 한 일: 장소 목록 API(`GET /api/venues`)가 지도에 보이는 영역만 돌려주게 했다.
+  - 백엔드: `bounds=남서위도,남서경도,북동위도,북동경도` 를 주면 그 사각형 안의 승인된 장소만 준다(잘못된 값은 400). 영역이나 검색어(`q`)가 있으면 한 번에 최대 300곳(`limit` 로 1~500 조정)만 주고, 더 있으면 응답 헤더 `X-Venues-Truncated: 1` 로 알린다(CORS 로 프론트엔드에서 읽을 수 있게 열었다). `bounds`·`q` 둘 다 없으면 예전처럼 전체(동호회 개설·일정 등록 화면이 아직 이렇게 쓴다).
+  - 탐색 화면: 처음에는 설정한 동네 반경 약 5km 로 요청하고, 카카오맵이 뜨면 지도를 옮기거나 확대·축소해 멈출 때(idle)마다 보이는 영역으로 다시 요청한다(같은 영역이면 다시 안 부른다). 종목 칩은 보이는 영역 안에서 거르고 지도를 옮기지 않는다. 검색어가 있으면 영역과 상관없이 전국에서 찾고 지도를 결과에 맞춘다(예전 동작). 잘렸으면 "지도를 확대해 보세요" 안내.
+  - 홈 화면: '주변 장소'를 설정한 동네 반경 약 15km 안에서만 받는다. 동네를 바꾸면 다시 받는다.
+- 이유: 브랜든이 정한 순서(2026-12-16)의 3번. 체육시설 전국 데이터를 넣으면 장소가 수천 곳이 된다.
+- 변경 파일: backend/routes/venues.js, backend/server.js(CORS 노출 헤더), backend/tests/venues.test.js, frontend/src/api/explore.js, frontend/src/components/ExploreMap.js, frontend/src/pages/Explore.js, frontend/src/pages/Home.js, frontend/src/location/geo.js(`boundsAround`, `formatBounds`), frontend/src/App.test.js
+- 테스트: 통과 — 백엔드 303개(신규 6), 프론트엔드 127개(신규 3, 종목 칩이 지도를 옮기지 않게 바뀐 기존 테스트 1개 수정).
+- 다음 할 일: 4번 한 장소에 여러 종목 + 출처 칸.
+- 결정 필요: 없음
+- 제안: 동호회 개설·일정 등록의 장소 고르기도 체육시설을 넣은 뒤에는 전체 목록 대신 검색형(이름·주소 검색 + 가까운 순)으로 바꿔야 한다.
+
 ## 2026-12-16 (추가 회차 2: PostgreSQL 전환, 개발용)
 - 한 일: 백엔드 DB를 SQLite(sqlite3)에서 PostgreSQL(pg)로 옮겼다. 개발·테스트용 로컬 PostgreSQL 기준이고 호스팅은 정하지 않았다. API 응답 모양은 그대로다.
   - `backend/db.js`: pg 연결 풀. SQL 은 계속 `?` 로 쓰고 보내기 직전에 `$1…` 로 바꾼다(따옴표·주석 안은 그대로). `dbRun` 은 INSERT 에 `RETURNING id` 를 붙여 `{ lastID, changes }` 를 유지한다. bigint→숫자, timestamp→'YYYY-MM-DD HH:MM:SS' 문자열, date→문자열로 받는다. 연결 시간대를 Node 프로세스 시간대로 맞춰 SQLite `datetime('now','localtime')` 과 같은 기준이 되게 했다. `dbTransaction` 은 한 연결에서 BEGIN~COMMIT. `isConstraintError`(오류 코드 23xxx)가 `SQLITE_CONSTRAINT` 검사를 대신한다.

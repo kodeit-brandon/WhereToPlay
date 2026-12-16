@@ -326,3 +326,74 @@ describe('라우터 연결', () => {
     expect((await request(app).get('/api/sports/1')).status).toBe(404);
   });
 });
+
+describe('지도 영역 GET /api/venues?bounds=', () => {
+  // 샘플 장소 좌표: 1 잠실(37.5154,127.0730) 2 성수(37.5445,127.0557) 3 올팍(37.5206,127.1215)
+  //                 4 반포(37.5106,126.9960) 5 마포(37.5636,126.9087) 6 강남(37.5000,127.0365)
+  const get = (qs) => request(app).get(`/api/venues?${qs}`);
+
+  test('영역 안의 승인된 장소만 돌려준다 (경계 포함)', async () => {
+    const res = await get('bounds=37.50,127.03,37.55,127.08');
+    expect(res.status).toBe(200);
+    expect(res.body.map((v) => v.id)).toEqual([1, 2, 6]);
+    expect(res.headers['x-venues-truncated']).toBeUndefined();
+    // 동호회 목록도 예전처럼 붙는다
+    expect(res.body[0].clubs.map((c) => c.name)).toEqual(expect.arrayContaining(['잠실 셔틀콕즈']));
+
+    const edge = await get('bounds=37.5154,127.0730,37.5154,127.0730');
+    expect(edge.body.map((v) => v.id)).toEqual([1]);
+  });
+
+  test('종목·검색어 필터와 함께 쓸 수 있다', async () => {
+    expect((await get('bounds=37.4,126.8,37.6,127.2&sport=%EB%B0%B0%EB%93%9C%EB%AF%BC%ED%84%B4')).body.map((v) => v.id)).toEqual([
+      1, 5,
+    ]);
+    expect((await get(`bounds=37.50,127.03,37.55,127.08&q=${encodeURIComponent('풋살')}`)).body.map((v) => v.id)).toEqual([2, 6]);
+  });
+
+  test('영역 밖이거나 승인 안 된 장소는 빠진다', async () => {
+    await dbRun(
+      "INSERT INTO venues (name, sport, address, lat, lng, status) VALUES ('영역 테스트 대기', '농구', '서울', 37.52, 127.05, 'pending')"
+    );
+    const res = await get('bounds=37.50,127.03,37.55,127.08');
+    expect(res.body.map((v) => v.name)).not.toContain('영역 테스트 대기');
+    expect((await get('bounds=35.0,129.0,35.2,129.2')).body).toEqual([]);
+  });
+
+  test('limit 를 넘으면 limit 개만 주고 X-Venues-Truncated 헤더를 붙인다', async () => {
+    const res = await get('bounds=37.4,126.8,37.6,127.2&limit=2');
+    expect(res.status).toBe(200);
+    expect(res.body.map((v) => v.id)).toEqual([1, 2]);
+    expect(res.headers['x-venues-truncated']).toBe('1');
+    expect(res.headers['access-control-expose-headers']).toMatch(/X-Venues-Truncated/);
+    const exact = await get('bounds=37.4,126.8,37.6,127.2&limit=6');
+    expect(exact.body).toHaveLength(6);
+    expect(exact.headers['x-venues-truncated']).toBeUndefined();
+  });
+
+  test('잘못된 bounds·limit 는 400', async () => {
+    for (const qs of [
+      'bounds=',
+      'bounds=37.5,127.0,37.6',
+      'bounds=a,b,c,d',
+      'bounds=37.6,127.0,37.5,127.1', // 남서가 북동보다 북쪽
+      'bounds=37.5,127.1,37.6,127.0', // 남서가 북동보다 동쪽
+      'bounds=-91,0,0,0',
+      'bounds=0,0,0,181',
+      'bounds=37.5,127,37.6,127.1&limit=0',
+      'bounds=37.5,127,37.6,127.1&limit=501',
+      'limit=abc',
+    ]) {
+      const res = await get(qs);
+      expect([qs, res.status]).toEqual([qs, 400]);
+    }
+  });
+
+  test('bounds 없이 부르면 예전처럼 승인된 장소 전부', async () => {
+    const res = await request(app).get('/api/venues');
+    const { n } = await dbGet("SELECT COUNT(*) AS n FROM venues WHERE status = 'approved'");
+    expect(res.body).toHaveLength(n);
+    expect(res.body.map((v) => v.id)).toEqual(expect.arrayContaining([1, 2, 3, 4, 5, 6]));
+    expect(res.headers['x-venues-truncated']).toBeUndefined();
+  });
+});

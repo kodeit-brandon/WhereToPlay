@@ -10,6 +10,7 @@ import { ChevronLeftIcon, PhoneIcon, PinIcon } from '../components/Icons';
 import SportIcon, { SportBadge } from '../components/SportIcon';
 import { useUserLocation } from '../location/locationStore';
 import { distanceKm, formatDistance } from '../location/geo';
+import { venueSports } from '../utils/venues';
 
 const FILTERS = [
   { key: 'all', label: '전체' },
@@ -50,7 +51,11 @@ function VenueInfo({ venue, clubs }) {
 
       {/* 정보 카드 (이미지에 살짝 겹치게) */}
       <div className="-mt-8 mx-4 relative bg-white rounded-2xl shadow-card px-5 py-4 text-center">
-        <SportBadge sport={venue.sport} />
+        <div className="flex flex-wrap justify-center gap-1">
+          {venueSports(venue).map((name) => (
+            <SportBadge key={name} sport={name} />
+          ))}
+        </div>
         <h2 className="mt-1.5 text-xl font-bold text-gray-900">{venue.name}</h2>
         {venue.description && <p className="mt-1 text-sm text-gray-500">{venue.description}</p>}
         <div className="mt-3 pt-3 border-t border-gray-100 flex justify-center gap-8 text-sm">

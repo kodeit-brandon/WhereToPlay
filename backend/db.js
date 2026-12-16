@@ -63,7 +63,8 @@ function toPgPlaceholders(sql) {
   return out;
 }
 
-/** INSERT 문이고 RETURNING 이 없으면 새 행의 id 를 돌려받도록 붙인다 */
+/** INSERT 문이고 RETURNING 이 없으면 새 행의 id 를 돌려받도록 붙인다
+ *  (id 칸이 없는 표(예: venue_sports)에 넣을 때는 SQL 에 RETURNING 을 직접 적는다) */
 function withReturningId(sql) {
   if (!/^\s*INSERT\s/i.test(sql) || /\bRETURNING\b/i.test(sql)) return sql;
   return `${sql.replace(/[\s;]+$/, '')} RETURNING id`;

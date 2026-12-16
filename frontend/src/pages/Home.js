@@ -11,6 +11,7 @@ import { useUserLocation } from '../location/locationStore';
 import { boundsAround, withDistance } from '../location/geo';
 import { fetchMeetups } from '../api/meetups';
 import { toMeetupCard } from '../utils/meetups';
+import { venueSports } from '../utils/venues';
 
 const API_BASE = process.env.REACT_APP_API_BASE || 'http://localhost:5001';
 const MAX_MEETUP_CARDS = 10;
@@ -86,7 +87,7 @@ export default function Home() {
     if (!selected) return nearVenues;
     if (selected.key === 'popular') return [...nearVenues].sort((a, b) => b.club_count - a.club_count);
     if (selected.key === 'guest') return nearVenues;
-    return nearVenues.filter((v) => selected.sports.includes(v.sport));
+    return nearVenues.filter((v) => venueSports(v).some((name) => selected.sports.includes(name)));
   }, [nearVenues, selected]);
 
   const listTitle = selected

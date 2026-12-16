@@ -14,6 +14,7 @@
 const express = require('express');
 const authMiddleware = require('../middleware/authMiddleware');
 const createAdminMiddleware = require('../middleware/adminMiddleware');
+const { VENUE_SPORTS_SQL, MAX_VENUE_SPORTS } = require('../lib/venues');
 
 function createAdminRouter({ dbGet, dbAll, dbRun, dbTransaction, parseNewVenue, onClubDeleted = () => {} }) {
   const adminRouter = express.Router();
@@ -51,8 +52,8 @@ function createAdminRouter({ dbGet, dbAll, dbRun, dbTransaction, parseNewVenue, 
   });
 
   const ADMIN_VENUE_SELECT = `
-    SELECT v.id, v.name, v.sport, v.address, v.lat, v.lng, v.phone, v.description, v.image_url,
-           v.status, v.created_at,
+    SELECT v.id, v.name, v.sport, ${VENUE_SPORTS_SQL} AS sports, v.address, v.lat, v.lng, v.phone, v.description, v.image_url,
+           v.status, v.source, v.source_id, v.created_at,
            u.id AS submitter_id, u.nickname AS submitter_nickname, u.email AS submitter_email,
            (SELECT COUNT(*) FROM clubs c WHERE c.venue_id = v.id) AS club_count
     FROM venues v LEFT JOIN users u ON u.id = v.submitted_by`;
@@ -61,6 +62,7 @@ function createAdminRouter({ dbGet, dbAll, dbRun, dbTransaction, parseNewVenue, 
     id: v.id,
     name: v.name,
     sport: v.sport,
+    sports: v.sports,
     address: v.address,
     lat: v.lat,
     lng: v.lng,
@@ -69,6 +71,8 @@ function createAdminRouter({ dbGet, dbAll, dbRun, dbTransaction, parseNewVenue, 
     image_url: v.image_url,
     status: v.status,
     club_count: v.club_count,
+    source: v.source,
+    source_id: v.source_id,
     submitted_by: v.submitter_id ? { id: v.submitter_id, nickname: v.submitter_nickname, email: v.submitter_email } : null,
     created_at: v.created_at,
   });
@@ -129,7 +133,8 @@ function createAdminRouter({ dbGet, dbAll, dbRun, dbTransaction, parseNewVenue, 
 
   /**
    * PUT /api/admin/venues/:id
-   * Body (모두 선택): { name, sport, address, lat, lng, phone, description, status: 'approved'|'rejected'|'pending' }
+   * Body (모두 선택): { name, sport, sports, address, lat, lng, phone, description, status: 'approved'|'rejected'|'pending' }
+   *   sport  = 대표 종목, sports = 이 장소의 모든 종목 목록(보내면 그대로 바꾼다. 대표 종목은 빠져 있어도 항상 포함)
    * 200 → { message, venue }
    */
   adminRouter.put('/venues/:id', async (req, res) => {
@@ -166,13 +171,36 @@ function createAdminRouter({ dbGet, dbAll, dbRun, dbTransaction, parseNewVenue, 
       }
       updates.status = b.status;
     }
+    let sportList = null;
+    if (has('sports')) {
+      if (!Array.isArray(b.sports)) return res.status(400).json({ error: 'sports 는 종목명 배열로 보내 주세요.' });
+      const mainSport = updates.sport ?? current.sport;
+      sportList = [...new Set([mainSport, ...b.sports.map((x) => String(x).trim()).filter(Boolean)])];
+      if (sportList.length > MAX_VENUE_SPORTS) {
+        return res.status(400).json({ error: `종목은 한 장소에 ${MAX_VENUE_SPORTS}개까지 둘 수 있어요.` });
+      }
+      const known = await dbAll(`SELECT name FROM sports WHERE name IN (${sportList.map(() => '?').join(',')})`, sportList);
+      const unknown = sportList.filter((n) => !known.some((r) => r.name === n));
+      if (unknown.length) return res.status(400).json({ error: `없는 종목이에요: ${unknown.join(', ')}` });
+    }
     const keys = Object.keys(updates);
-    if (keys.length === 0) return res.status(400).json({ error: '수정할 내용이 없습니다.' });
+    if (keys.length === 0 && !sportList) return res.status(400).json({ error: '수정할 내용이 없습니다.' });
 
-    await dbRun(`UPDATE venues SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, [
-      ...keys.map((k) => updates[k]),
-      id,
-    ]);
+    // 기본 정보와 종목 목록을 한 트랜잭션으로 (대표 종목이 바뀌면 트리거가 venue_sports 를 먼저 맞춘다)
+    const steps = [];
+    if (keys.length) {
+      steps.push({ sql: `UPDATE venues SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, params: [...keys.map((k) => updates[k]), id] });
+    }
+    if (sportList) {
+      steps.push({
+        sql: `DELETE FROM venue_sports WHERE venue_id = ? AND sport NOT IN (${sportList.map(() => '?').join(',')})`,
+        params: [id, ...sportList],
+      });
+      sportList.forEach((name) =>
+        steps.push({ sql: 'INSERT INTO venue_sports (venue_id, sport) VALUES (?, ?) ON CONFLICT DO NOTHING RETURNING venue_id', params: [id, name] })
+      );
+    }
+    await dbTransaction(steps);
     const v = await dbGet(`${ADMIN_VENUE_SELECT} WHERE v.id = ?`, [id]);
     const STATUS_MSG = { approved: '장소를 승인했습니다.', rejected: '장소를 반려했습니다.', pending: '승인 대기로 되돌렸습니다.' };
     return res.json({
@@ -340,8 +368,9 @@ function createAdminRouter({ dbGet, dbAll, dbRun, dbTransaction, parseNewVenue, 
 
   const ADMIN_SPORT_SELECT = `
     SELECT s.id, s.name, s.icon, s.sort_order, s.is_active, s.created_at,
-           (SELECT COUNT(*) FROM venues v WHERE v.sport = s.name) AS venue_count,
-           (SELECT COUNT(*) FROM venues v WHERE v.sport = s.name AND v.status = 'approved') AS approved_venue_count
+           (SELECT COUNT(*) FROM venue_sports vs WHERE vs.sport = s.name) AS venue_count,
+           (SELECT COUNT(*) FROM venue_sports vs JOIN venues v ON v.id = vs.venue_id
+             WHERE vs.sport = s.name AND v.status = 'approved') AS approved_venue_count
     FROM sports s`;
   const adminSportDto = (r) => ({ ...r, is_active: r.is_active === 1 });
 
@@ -374,7 +403,8 @@ function createAdminRouter({ dbGet, dbAll, dbRun, dbTransaction, parseNewVenue, 
 
   /**
    * PUT /api/admin/sports/:id  Body (모두 선택): { name, icon, sort_order, is_active }
-   * 종목명이 바뀌면 venues.sport 도 같은 이름으로 함께 바꾼다.
+   * 종목명이 바뀌면 venues.sport(대표 종목)도 같은 이름으로 함께 바꾼다.
+   * 장소-종목 연결 표(venue_sports)는 외래키 ON UPDATE CASCADE 로 DB가 함께 바꾼다.
    */
   adminRouter.put('/sports/:id', async (req, res) => {
     const id = idParam(req.params.id);
@@ -398,8 +428,11 @@ function createAdminRouter({ dbGet, dbAll, dbRun, dbTransaction, parseNewVenue, 
       { sql: `UPDATE sports SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, params: [...keys.map((k) => d[k]), id] },
     ];
     if (renamed) steps.push({ sql: 'UPDATE venues SET sport = ? WHERE sport = ?', params: [d.name, current.name] });
-    const results = await dbTransaction(steps);
-    const syncedVenues = renamed ? results[1].changes : 0;
+    // 바뀌는 장소 수 = 이 종목을 하는 장소 수(대표 종목이든 추가 종목이든)
+    const syncedVenues = renamed
+      ? (await dbGet('SELECT COUNT(*) AS cnt FROM venue_sports WHERE sport = ?', [current.name])).cnt
+      : 0;
+    await dbTransaction(steps);
 
     const row = await dbGet(`${ADMIN_SPORT_SELECT} WHERE s.id = ?`, [id]);
     let message = '종목을 수정했습니다.';

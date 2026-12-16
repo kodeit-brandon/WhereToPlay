@@ -20,7 +20,7 @@
 const express = require('express');
 const authMiddleware = require('../middleware/authMiddleware');
 const { optionalAuth } = authMiddleware;
-const { MAX_PENDING_REPORTS } = require('../lib/venues');
+const { MAX_PENDING_REPORTS, VENUE_SPORTS_SQL } = require('../lib/venues');
 const { RECRUIT_STATUS_LABEL } = require('../lib/clubs');
 
 const DEFAULT_LIST_LIMIT = 300;
@@ -47,13 +47,13 @@ function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
    * 승인된(approved) 장소 목록 + 위경도 + 동호회 수 + 동호회 목록 (지도 마커 클릭 시 바로 표시용)
    * (유저가 제보한 pending/rejected 장소는 노출하지 않는다)
    * Query (선택)
-   *   sport=배드민턴          종목 (정확히 일치)
+   *   sport=배드민턴          종목 (정확히 일치). 대표 종목이 아니어도 그 종목을 하는 장소면 포함
    *   q=잠실                  검색어 — 장소명·주소·동호회명 중 하나라도 포함되면 매칭
    *   bounds=남서위도,남서경도,북동위도,북동경도   지도에 보이는 영역 안의 장소만 (예: 37.49,127.05,37.53,127.12)
    *   limit=300               최대 개수 (1~500). bounds 나 q 를 보낼 때 기본 300, 둘 다 없으면 제한 없음(예전 동작)
    * 개수가 limit 를 넘으면 limit 개만 주고 응답 헤더 X-Venues-Truncated: 1 을 붙인다 (지도를 확대하라고 안내).
    * 로그인 토큰을 보내면 각 동호회의 내 가입 상태(my_status)도 포함된다.
-   * 200 → [{ id, name, sport, address, lat, lng, phone, description, image_url, club_count,
+   * 200 → [{ id, name, sport(대표 종목), sports(이 장소의 모든 종목, 대표 종목이 맨 앞), address, lat, lng, phone, description, image_url, club_count,
    *          clubs: [{ id, name, description, recruit_status, member_count, max_members, is_public, my_status }] }]
    */
   router.get('/', optionalAuth, async (req, res) => {
@@ -79,7 +79,8 @@ function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
       limit = n;
     }
     if (sport) {
-      where.push('v.sport = ?');
+      // 대표 종목이 아니어도 그 종목을 하는 장소면 포함 (장소-종목 연결 표 venue_sports)
+      where.push('EXISTS (SELECT 1 FROM venue_sports vsf WHERE vsf.venue_id = v.id AND vsf.sport = ?)');
       params.push(sport);
     }
     if (q) {
@@ -91,7 +92,7 @@ function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
     }
 
     const venues = await dbAll(
-      `SELECT v.id, v.name, v.sport, v.address, v.lat, v.lng, v.phone, v.description, v.image_url,
+      `SELECT v.id, v.name, v.sport, ${VENUE_SPORTS_SQL} AS sports, v.address, v.lat, v.lng, v.phone, v.description, v.image_url,
               (SELECT COUNT(*) FROM clubs c WHERE c.venue_id = v.id) AS club_count
        FROM venues v
        WHERE ${where.join(' AND ')}
@@ -178,7 +179,7 @@ function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
    * GET /api/venues/:venueId/clubs
    * 특정 장소에 속한 동호회 목록 + 모집 상태 + 현재 인원(승인된 멤버 수)
    * 로그인 토큰을 함께 보내면 각 동호회에 대한 내 가입 상태(my_status)도 포함된다.
-   * 200 → { venue: { id, name, sport, address, ... }, clubs: [...] }
+   * 200 → { venue: { id, name, sport, sports, address, ... }, clubs: [...] }
    */
   router.get('/:venueId/clubs', optionalAuth, async (req, res) => {
     const venueId = Number(req.params.venueId);
@@ -187,7 +188,8 @@ function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
     }
 
     const venue = await dbGet(
-      "SELECT id, name, sport, address, phone, description, image_url FROM venues WHERE id = ? AND status = 'approved'",
+      `SELECT v.id, v.name, v.sport, ${VENUE_SPORTS_SQL} AS sports, v.address, v.phone, v.description, v.image_url
+       FROM venues v WHERE v.id = ? AND v.status = 'approved'`,
       [venueId]
     );
     if (!venue) {

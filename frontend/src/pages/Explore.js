@@ -9,6 +9,7 @@ import { useSports } from '../sports/sportsStore';
 import SportIcon, { SportBadge, SportIconTile, sportTone } from '../components/SportIcon';
 import { useUserLocation } from '../location/locationStore';
 import { boundsAround, formatDistance, withDistance } from '../location/geo';
+import { venueSports } from '../utils/venues';
 
 /** 설정한 동네에서의 거리 (좌표가 없으면 표시 안 함) */
 function Distance({ km, className = '' }) {
@@ -49,7 +50,9 @@ function VenueResultCard({ venue, onShowOnMap }) {
         <Link to={`/venues/${venue.id}`} className="flex-1 min-w-0 group">
           <h3 className="font-bold text-gray-900 truncate group-hover:text-brand-600">{venue.name}</h3>
           <div className="mt-1 flex items-center gap-1.5">
-            <SportBadge sport={venue.sport} />
+            {venueSports(venue).map((name) => (
+              <SportBadge key={name} sport={name} />
+            ))}
             <span className="text-xs text-gray-500">
               동호회 <b className="font-semibold text-gray-900">{venue.club_count}</b>개
             </span>
@@ -102,8 +105,10 @@ function VenueSummary({ venue, onClose }) {
             <Distance km={venue.distance} />
             <span className="truncate">{venue.address}</span>
           </p>
-          <div className="mt-1.5">
-            <SportBadge sport={venue.sport} />
+          <div className="mt-1.5 flex flex-wrap gap-1">
+            {venueSports(venue).map((name) => (
+              <SportBadge key={name} sport={name} />
+            ))}
           </div>
         </div>
         <button

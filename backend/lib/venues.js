@@ -8,10 +8,19 @@
  *   const { parseNewVenue, findNearbyVenue } = createVenueHelpers({ dbGet, dbRun });
  */
 
-// 종목 목록은 sports 테이블에서 관리한다 (관리자 /admin/sports). venues.sport 에는 종목명이 저장된다.
+// 종목 목록은 sports 테이블에서 관리한다 (관리자 /admin/sports). venues.sport 에는 대표 종목명,
+// venue_sports 에는 그 장소의 모든 종목(대표 종목 포함)이 저장된다.
 const MAX_PENDING_REPORTS = 10; // 한 사람이 동시에 승인 대기로 둘 수 있는 제보 수 (도배 방지)
 // 대한민국 영역 대략적인 범위
 const KOREA_BOUNDS = { minLat: 33, maxLat: 39, minLng: 124, maxLng: 132 };
+
+/**
+ * 장소 v 의 모든 종목 배열 (대표 종목 먼저, 나머지는 종목 노출 순서) — SELECT 안에 끼워 쓴다.
+ * 예) SELECT v.id, ${VENUE_SPORTS_SQL} AS sports FROM venues v
+ */
+const VENUE_SPORTS_SQL = `ARRAY(SELECT vs.sport FROM venue_sports vs JOIN sports s ON s.name = vs.sport
+               WHERE vs.venue_id = v.id ORDER BY (vs.sport = v.sport) DESC, s.sort_order, s.id)`;
+const MAX_VENUE_SPORTS = 10;
 
 /** DB 헬퍼(db.js 의 dbGet, dbRun)를 받아 장소 함수들을 만든다. */
 function createVenueHelpers({ dbGet, dbRun }) {
@@ -71,4 +80,4 @@ function createVenueHelpers({ dbGet, dbRun }) {
   return { parseNewVenue, findNearbyVenue, countPendingReports, insertPendingVenue };
 }
 
-module.exports = { MAX_PENDING_REPORTS, KOREA_BOUNDS, createVenueHelpers };
+module.exports = { MAX_PENDING_REPORTS, MAX_VENUE_SPORTS, KOREA_BOUNDS, VENUE_SPORTS_SQL, createVenueHelpers };

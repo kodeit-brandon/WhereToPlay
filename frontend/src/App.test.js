@@ -1947,6 +1947,21 @@ describe('탐색: 풀스크린 지도 + 플로팅 검색·종목 칩 + 바텀시
     expect(venueUrls().at(-1)).not.toContain('bounds=');
   });
 
+  test('한 장소의 여러 종목(sports)을 목록 카드에 모두 보여준다', async () => {
+    axios.get.mockImplementation((url) => {
+      if (url.endsWith('/api/auth/me')) return Promise.resolve({ data: { user: ME } });
+      if (url.includes('/api/venues')) {
+        return Promise.resolve({ data: [{ ...EXPLORE_VENUES[0], sports: ['배드민턴', '탁구'] }] });
+      }
+      return Promise.resolve({ data: [] });
+    });
+    renderApp('/explore?view=list');
+    const results = await screen.findByRole('list', { name: '검색 결과' });
+    const card = within(results).getByRole('listitem');
+    expect(within(card).getByText('배드민턴')).toBeInTheDocument();
+    expect(within(card).getByText('탁구')).toBeInTheDocument();
+  });
+
   test('서버가 개수 한도에서 잘랐다고 알려 주면 지도를 확대하라는 안내가 보인다', async () => {
     axios.get.mockImplementation((url) => {
       if (url.endsWith('/api/auth/me')) return Promise.resolve({ data: { user: ME } });

@@ -11,6 +11,7 @@ import { errorMessage } from '../api/auth';
 import { useAuth } from '../auth/AuthContext';
 import { useSports } from '../sports/sportsStore';
 import SportIcon, { SportIconTile, sportTone } from '../components/SportIcon';
+import { venueHasSport, venueSports } from '../utils/venues';
 
 const NAME_MAX = 30;
 const INTRO_MAX = 60;
@@ -52,8 +53,8 @@ function SectionTitle({ step, children, optional }) {
 /** 목록에서 기존 장소 고르기 */
 function VenueListPicker({ venues, selectedId, onSelect }) {
   const [sport, setSport] = useState('전체');
-  const sports = useMemo(() => ['전체', ...new Set((venues || []).map((v) => v.sport))], [venues]);
-  const shown = (venues || []).filter((v) => sport === '전체' || v.sport === sport);
+  const sports = useMemo(() => ['전체', ...new Set((venues || []).flatMap((v) => venueSports(v)))], [venues]);
+  const shown = (venues || []).filter((v) => sport === '전체' || venueHasSport(v, sport));
 
   return (
     <>

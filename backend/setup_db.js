@@ -27,6 +27,8 @@ const TABLES = [
   'messages', 'chat_rooms', 'ledgers', 'rsvps', 'schedules', 'club_members', 'club_roles',
   'clubs', 'venue_sports', 'venues', 'sports', 'users', 'schema_migrations',
 ];
+// 마이그레이션이 만드는 함수 (표를 지워도 남으므로 따로 지운다)
+const FUNCTIONS = ['venues_sync_main_sport()'];
 
 // 더미 데이터 (서울 지역 좌표)
 // 더미 사용자 6명 + 최고 관리자(admin@test.com)의 비밀번호는 모두 DUMMY_PASSWORD(password123) 입니다.
@@ -53,6 +55,9 @@ INSERT INTO venues (name, sport, address, lat, lng, phone, description, status) 
   ('반포 한강 농구장',     '농구',     '서울 서초구 신반포로11길 40',  37.5106, 126.9960, NULL,          '야외 코트, 무료', 'approved'),
   ('마포 구민 체육센터',   '배드민턴', '서울 마포구 월드컵로 235',     37.5636, 126.9087, '02-555-5555', '평일 저녁 대관 가능', 'approved'),
   ('강남 실내 풋살파크',   '풋살',     '서울 강남구 테헤란로 152',     37.5000, 127.0365, '02-666-6666', '실내 2면', 'approved');
+
+-- 한 장소에 여러 종목: 대표 종목(venues.sport)은 트리거가 venue_sports 에 넣는다. 추가 종목만 따로 넣는다.
+INSERT INTO venue_sports (venue_id, sport) VALUES (5, '탁구');
 
 INSERT INTO clubs (venue_id, owner_id, name, description, is_public, recruit_status, max_members, monthly_fee, skill_level, activity_time, created_at) VALUES
   (1, 1, '잠실 셔틀콕즈',      '초보~중수 환영! 매주 토요일 오전',    1, 'recruiting',   30, 20000, '초보~중수',      '매주 토 09:00~12:00',    '2026-09-01 10:00:00'),
@@ -181,6 +186,7 @@ async function run() {
   const pool = new Pool({ connectionString: DATABASE_URL });
   try {
     await pool.query(`DROP TABLE IF EXISTS ${TABLES.join(', ')} CASCADE`);
+    await pool.query(`DROP FUNCTION IF EXISTS ${FUNCTIONS.join(', ')} CASCADE`);
     log('✅ 기존 테이블 삭제');
     await migrate(pool, { log });
 

@@ -2,6 +2,21 @@
 
 최신 기록이 맨 위에 온다. 작업 규칙은 `RULES.md`를 본다.
 
+## 2026-12-16 (추가 회차 4: 한 장소에 여러 종목 + 출처 칸)
+- 한 일: `backend/migrations/002_venue_sports_and_source.sql` 추가.
+  - `venue_sports`(장소-종목 연결 표): 장소 하나에 종목 여러 개. 종목명은 `sports.name` 을 따르고(외래키), 관리자가 종목 이름을 바꾸면 DB가 함께 바꾼다. `venues.sport` 는 대표 종목으로 그대로 두고, 대표 종목이 생기거나 바뀌면 트리거가 연결 표를 맞춘다(바뀔 때 예전 대표 종목 줄만 바꾸고 추가 종목은 남긴다). 기존 장소는 대표 종목을 연결 표로 옮겼다.
+  - `venues.source`, `venues.source_id`: 어디서 가져온 장소인지와 원래 번호. `(source, source_id)` 가 유일해서 같은 데이터를 다시 가져와도 두 번 생기지 않는다. 사용자 제보·샘플은 둘 다 비워 둔다.
+  - API: 장소 목록·메뉴판·관리자 장소 응답에 `sports`(대표 종목이 맨 앞)를 더했다. `sport` 는 그대로 있어 예전 화면도 동작한다. `?sport=` 필터는 추가 종목도 찾는다. 관리자 `PUT /api/admin/venues/:id` 에 `sports` 배열(통째로 바꾸기, 최대 10개, 없는 종목 400). 관리자 종목 목록의 장소 수는 추가 종목까지 센다(쓰는 장소가 있으면 삭제 막기도 같다). 관리자 장소 응답에 `source`, `source_id`.
+  - 프론트엔드: 탐색 목록·요약 카드와 장소 메뉴판에 종목 배지를 모두 보여 준다. 홈 종목 메뉴와 동호회 개설의 장소 고르기도 추가 종목으로 걸린다(`utils/venues.js`).
+  - 샘플 데이터: 마포 구민 체육센터에 탁구를 추가 종목으로 넣었다.
+  - `db.js` 의 `dbRun` 은 INSERT 에 `RETURNING id` 를 붙이므로, id 칸이 없는 `venue_sports` 에 넣을 때는 `RETURNING venue_id` 를 직접 적는다.
+- 이유: 브랜든이 정한 순서(2026-12-16)의 4번. 5번 체육시설 가져오기의 준비.
+- 변경 파일: backend/migrations/002_venue_sports_and_source.sql(신규), backend/setup_db.js, backend/lib/venues.js, backend/routes/venues.js, backend/routes/admin.js, backend/db.js(주석), backend/tests/venueSports.test.js(신규), frontend/src/utils/venues.js·venues.test.js(신규), frontend/src/pages/Explore.js·Home.js·ClubCreate.js·VenueDetail.js, frontend/src/App.test.js
+- 테스트: 통과 — 백엔드 315개(신규 12), 프론트엔드 129개(신규 2). 001만 적용되고 장소가 있는 DB에 002를 적용해 기존 장소가 연결 표로 옮겨지는 것도 확인했다.
+- 다음 할 일: 5번 체육시설 가져오기.
+- 결정 필요: 없음
+- 제안: 관리자 장소 편집 화면에 종목 여러 개 고르기 칸을 더하면 운영자가 직접 고칠 수 있다(API 는 준비됨). 동호회 개설 때 새 장소 제보도 종목을 여러 개 고를 수 있게 할지 나중에 정하면 된다.
+
 ## 2026-12-16 (추가 회차 3: 지도 영역만 불러오기)
 - 한 일: 장소 목록 API(`GET /api/venues`)가 지도에 보이는 영역만 돌려주게 했다.
   - 백엔드: `bounds=남서위도,남서경도,북동위도,북동경도` 를 주면 그 사각형 안의 승인된 장소만 준다(잘못된 값은 400). 영역이나 검색어(`q`)가 있으면 한 번에 최대 300곳(`limit` 로 1~500 조정)만 주고, 더 있으면 응답 헤더 `X-Venues-Truncated: 1` 로 알린다(CORS 로 프론트엔드에서 읽을 수 있게 열었다). `bounds`·`q` 둘 다 없으면 예전처럼 전체(동호회 개설·일정 등록 화면이 아직 이렇게 쓴다).

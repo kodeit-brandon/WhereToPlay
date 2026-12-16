@@ -2,6 +2,23 @@
 
 최신 기록이 맨 위에 온다. 작업 규칙은 `RULES.md`를 본다.
 
+## 2026-12-16
+- 한 일: `server.js` 기능별 분리 3차(종목 + 장소·제보). 동작은 바꾸지 않고 코드를 옮기기만 했다. `server.js`는 1,861줄 → 1,627줄.
+  - 옮기기 전에 테스트를 먼저 추가했다: `venues.test.js` 40개. 종목 목록(비활성 제외·노출 순서), 장소 목록(승인된 장소만, 종목·검색어 필터, `%`·`_` 글자 그대로 검색, 동호회 정렬, 로그인 시 내 가입 상태, 잘못된 토큰은 비로그인 처리), 장소별 동호회 목록(400·404 포함), 장소 제보(401, 입력 검증 12가지, 비활성 종목, 근처 같은 이름 409, 항상 승인 대기로 저장, 위경도 6자리, 승인 대기 10개 한도), 동호회 개설의 새 장소(승인 대기 장소 재사용, 승인된 장소면 409와 기존 장소 안내, 한도). 옮기기 전 코드에서 모두 통과한 것을 확인하고 따로 커밋했다.
+  - `backend/lib/venues.js`(신규): `createVenueHelpers({ dbGet, dbRun })`가 `parseNewVenue`·`findNearbyVenue`·`countPendingReports`·`insertPendingVenue`를 만든다. `MAX_PENDING_REPORTS`·`KOREA_BOUNDS`도 여기로. 장소 라우터, 동호회 개설(`server.js`), 관리자 라우터가 같은 함수를 쓴다.
+  - `backend/lib/clubs.js`(신규): `RECRUIT_STATUS_LABEL`. 동호회 API를 나눌 때 공용 함수를 이 파일에 모으면 된다.
+  - `backend/routes/sports.js`(신규): `GET /api/sports`.
+  - `backend/routes/venues.js`(신규): `GET /api/venues`, `POST /api/venues`, `GET /api/venues/:venueId/clubs`를 `createVenuesRouter({ dbGet, dbAll, venueHelpers })`로. 비로그인도 보는 API가 있어 `router.use(authMiddleware)`는 쓰지 않았다.
+  - 두 라우터 연결을 끊으면 각각 42개·2개가 실패하는 것을 확인했다(확인 후 원복). 임시 DB로 `node server.js`를 실제로 띄워 종목·장소·장소별 동호회·번개 200, 잘못된 ID 400, 없는 주소 404, 비로그인 제보 401을 확인했다.
+- 이유: 직전 회차의 "다음 할 일"(로드맵 1단계 넷째 항목의 3차 — 장소·제보). 분리가 남아 있어 체크박스는 아직 `[ ]`.
+- 변경 파일: backend/lib/venues.js(신규), backend/lib/clubs.js(신규), backend/routes/sports.js(신규), backend/routes/venues.js(신규), backend/server.js, backend/tests/venues.test.js(신규)
+- 테스트: 통과 — 백엔드 278개(기존 238 + 신규 40), 프론트엔드 124개.
+- 다음 할 일: `server.js` 분리 4차 — **일정·참석**. `/api/clubs/:clubId/schedules`(GET·POST), `/api/schedules/:scheduleId`(GET·PUT·DELETE), `/api/schedules/:scheduleId/rsvp`, `/api/users/me/schedules`, 그리고 일정 함수(`scheduleDto`, `SCHEDULE_SELECT`, `normalizeDateTime`, `validateScheduleInput`, `getScheduleManageContext`, `RSVP_RESPONSES`)를 `routes/schedules.js`와 `lib/schedules.js`로 옮긴다. 일정 API는 동호회 권한 함수(`getAuthorizedClubContext` 등)에 기대므로, 그 함수들을 먼저 `lib/clubAuth.js`로 빼고(인자로 DB 헬퍼를 받는 방식) 일정 라우터에 넘기는 순서가 자연스럽다. 일정 조회·참석 응답 테스트가 적으면 먼저 추가한다. `/api/meetups`도 일정 데이터를 쓰므로 함께 옮길지 그때 판단한다.
+- 결정 필요: 없음
+- 제안:
+  - 전국 출시와 공공 체육시설 데이터 미리 채우기가 정해졌는데, `GET /api/venues`는 승인된 장소 **전부**를 동호회 목록까지 붙여 한 번에 돌려준다. 장소가 수천 곳이 되면 지도 첫 화면이 느려진다. 지도에 보이는 영역(남서·북동 좌표)이나 현재 위치 반경으로 거르는 파라미터를 로드맵 1단계 "공공 체육시설 데이터" 항목 앞에 작은 항목으로 넣는 것을 제안한다(PostgreSQL로 옮길 때 PostGIS를 쓰면 이 검색이 쉬워진다).
+  - 근처 중복 장소 검사는 이름이 정확히 같아야 걸린다. "잠실 배드민턴장"과 "잠실배드민턴장"은 다른 장소로 제보된다. 공공 데이터를 넣으면 사용자 제보와 이름 표기가 달라 중복이 생기기 쉬우니, 그 항목을 할 때 공백을 무시하고 비교하거나 관리자 승인 화면에 근처 장소를 같이 보여 주는 것을 고려하면 좋겠다.
+
 ## 2026-12-15
 - 한 일: `server.js` 기능별 분리 2차(인증 + 내 정보). 동작은 바꾸지 않고 코드를 옮기기만 했다. `server.js`는 2,005줄 → 1,861줄.
   - 옮기기 전에 테스트를 먼저 추가했다: `auth.test.js`(가입·로그인·내 정보 조회 25개)와 `usersMe.test.js`(프로필 수정·비밀번호 변경 24개). 이메일 소문자 처리, 본문의 `is_admin`·`email`이 무시되는지, 틀린 비밀번호와 없는 이메일이 같은 401 메시지인지, 비밀번호가 bcrypt 해시로 저장되는지, 지워진 계정 토큰 처리 등. 옮기기 전 코드에서 모두 통과한 것을 확인하고 따로 커밋했다.

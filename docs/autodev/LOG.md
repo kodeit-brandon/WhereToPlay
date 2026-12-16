@@ -2,6 +2,22 @@
 
 최신 기록이 맨 위에 온다. 작업 규칙은 `RULES.md`를 본다.
 
+## 2026-12-16 (추가 회차 1: server.js 분리 4차)
+- 한 일: `server.js` 기능별 분리 4차(일정·참석 + 동호회 권한 함수). 동작은 바꾸지 않고 코드를 옮기기만 했다. `server.js`는 1,627줄 → 1,090줄.
+  - 옮기기 전에 테스트를 먼저 추가했다: `schedules.test.js` 19개. 일정 목록(401·403·400·404, 예정/지난 구분과 정렬, 참석 집계, 마감 사유, `can_manage`), 일정 상세(응답자 명단, 이메일·전화번호 없음), 참석 투표(잘못된 값, 지난 일정·투표 마감 409, 정원 마감 시 참석만 409, 한마디 유지·100자 자르기, 같은 사람은 한 줄), 내 일정(참석만·시작 순, `responses` 필터, 탈퇴한 동호회 제외), 번개(비공개 동호회 제외, `days`·`limit`, 정원 찬 일정, 승인 안 된 장소면 동호회 기본 장소). 옮기기 전 코드에서 모두 통과한 것을 확인하고 따로 커밋했다.
+  - `backend/lib/clubAuth.js`(신규): 직책 상수, `roleLabel`, `myRoleFields`, `createClubAuth({ dbGet })` → `getClubContext`·`getAuthorizedClubContext`.
+  - `backend/lib/schedules.js`(신규): `RSVP_RESPONSES`, `SCHEDULE_SELECT`, `scheduleDto`, `normalizeDateTime`, `nowLocal`, `createScheduleHelpers({ dbGet, dbAll })` → `getScheduleDetail`·`validateScheduleInput`.
+  - `backend/lib/params.js`(신규): `optionalInt`, `idParamPlain` (동호회 개설과 일정이 같이 쓴다).
+  - `backend/routes/schedules.js`(신규): 일정 목록·등록·상세·투표·수정·삭제, 내 일정, 번개를 `createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth })`로. 주소가 여러 갈래라 `/api`에 붙이고 `router.use(authMiddleware)`는 쓰지 않았다(번개는 비로그인도 본다).
+  - 탈퇴·강퇴 때 투표를 지우는 `cleanupDepartedMember`는 소켓(`io`)을 쓰므로 `server.js`에 남겼다.
+  - 라우터 연결을 끊으면 34개가 실패하는 것을 확인했다(확인 후 원복). 임시 DB로 `node server.js`를 띄워 번개 200, 일정 API 비로그인 401, 없는 주소 404를 확인했다.
+- 이유: 브랜든이 정한 순서(2026-12-16)의 1번. 남은 동호회 회원·운영·직책·채팅 API는 `server.js`에 있지만, 로드맵에서 정한 분리 범위(관리자·인증·내 정보·장소·일정)는 끝나 체크박스를 `[x]`로 바꿨다.
+- 변경 파일: backend/lib/clubAuth.js·schedules.js·params.js(신규), backend/routes/schedules.js(신규), backend/server.js, backend/tests/schedules.test.js(신규), backend/tests/usersMe.test.js(테스트 이름)
+- 테스트: 통과 — 백엔드 297개(기존 278 + 신규 19), 프론트엔드 124개.
+- 다음 할 일: 2번 PostgreSQL 전환(개발용).
+- 결정 필요: 없음
+- 제안: 동호회 회원·운영·직책 API(약 600줄)도 나중에 `routes/clubs.js`로 옮기면 `server.js`가 연결·소켓만 남는다. 급하지 않다.
+
 ## 2026-12-16
 - 한 일: `server.js` 기능별 분리 3차(종목 + 장소·제보). 동작은 바꾸지 않고 코드를 옮기기만 했다. `server.js`는 1,861줄 → 1,627줄.
   - 옮기기 전에 테스트를 먼저 추가했다: `venues.test.js` 40개. 종목 목록(비활성 제외·노출 순서), 장소 목록(승인된 장소만, 종목·검색어 필터, `%`·`_` 글자 그대로 검색, 동호회 정렬, 로그인 시 내 가입 상태, 잘못된 토큰은 비로그인 처리), 장소별 동호회 목록(400·404 포함), 장소 제보(401, 입력 검증 12가지, 비활성 종목, 근처 같은 이름 409, 항상 승인 대기로 저장, 위경도 6자리, 승인 대기 10개 한도), 동호회 개설의 새 장소(승인 대기 장소 재사용, 승인된 장소면 409와 기존 장소 안내, 한도). 옮기기 전 코드에서 모두 통과한 것을 확인하고 따로 커밋했다.

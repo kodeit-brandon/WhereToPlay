@@ -171,7 +171,7 @@ describe('PUT /api/users/me/password', () => {
 });
 
 describe('/api/users 라우터 연결 (routes/users.js 와 server.js 에 남은 라우트가 함께 동작)', () => {
-  test('server.js 에 남은 GET /api/users/me/schedules 는 그대로 동작한다', async () => {
+  test('routes/schedules.js 로 옮긴 GET /api/users/me/schedules 도 그대로 동작한다', async () => {
     const res = await request(app).get('/api/users/me/schedules').set('Authorization', authHeader(USERS.yuna));
     expect(res.status).toBe(200);
     expect(Array.isArray(res.body.schedules)).toBe(true);

@@ -6,12 +6,14 @@ const cors = require('cors');
 const { Server: SocketServer } = require('socket.io');
 const jwt = require('jsonwebtoken');
 const authMiddleware = require('./middleware/authMiddleware');
-const { optionalAuth } = authMiddleware;
 const createDb = require('./db');
 const createAdminRouter = require('./routes/admin');
 const createAuthRouter = require('./routes/auth');
 const createUsersRouter = require('./routes/users');
+const createSportsRouter = require('./routes/sports');
+const createVenuesRouter = require('./routes/venues');
 const { createSignToken } = require('./lib/users');
+const { createVenueHelpers, MAX_PENDING_REPORTS } = require('./lib/venues');
 
 const PORT = process.env.PORT || 5001;
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'wheretoplay.db');
@@ -31,178 +33,16 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-/**
- * GET /api/sports — 활성 종목만, 노출 순서(sort_order) 오름차순
- * 200 → [{ id, name, icon, sort_order }]
- */
-app.get('/api/sports', async (req, res) => {
-  const rows = await dbAll(
-    'SELECT id, name, icon, sort_order FROM sports WHERE is_active = 1 ORDER BY sort_order ASC, id ASC'
-  );
-  return res.json(rows);
-});
-
-/**
- * GET /api/venues
- * 승인된(approved) 장소 목록 + 위경도 + 동호회 수 + 동호회 목록 (지도 마커 클릭 시 바로 표시용)
- * (유저가 제보한 pending/rejected 장소는 노출하지 않는다)
- * Query (선택)
- *   sport=배드민턴          종목 (정확히 일치)
- *   q=잠실                  검색어 — 장소명·주소·동호회명 중 하나라도 포함되면 매칭
- * 로그인 토큰을 보내면 각 동호회의 내 가입 상태(my_status)도 포함된다.
- * 200 → [{ id, name, sport, address, lat, lng, phone, description, image_url, club_count,
- *          clubs: [{ id, name, description, recruit_status, member_count, max_members, is_public, my_status }] }]
- */
-app.get('/api/venues', optionalAuth, async (req, res) => {
-  const sport = req.query.sport ? String(req.query.sport).trim() : '';
-  const q = req.query.q ? String(req.query.q).trim().slice(0, 50) : '';
-  const where = ["v.status = 'approved'"];
-  const params = [];
-  if (sport) {
-    where.push('v.sport = ?');
-    params.push(sport);
-  }
-  if (q) {
-    const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-    where.push(`(v.name LIKE ? ESCAPE '\\' OR v.address LIKE ? ESCAPE '\\'
-                 OR EXISTS (SELECT 1 FROM clubs cq WHERE cq.venue_id = v.id AND cq.name LIKE ? ESCAPE '\\'))`);
-    params.push(like, like, like);
-  }
-
-  const venues = await dbAll(
-    `SELECT v.id, v.name, v.sport, v.address, v.lat, v.lng, v.phone, v.description, v.image_url,
-            (SELECT COUNT(*) FROM clubs c WHERE c.venue_id = v.id) AS club_count
-     FROM venues v
-     WHERE ${where.join(' AND ')}
-     ORDER BY v.id`,
-    params
-  );
-  if (venues.length === 0) return res.json([]);
-
-  // 장소별 동호회 목록을 한 번에 가져와서 묶는다 (N+1 쿼리 방지)
-  const ids = venues.map((v) => v.id);
-  const clubs = await dbAll(
-    `SELECT c.id, c.venue_id, c.name, c.description, c.recruit_status, c.max_members, c.is_public,
-            (SELECT COUNT(*) FROM club_members m WHERE m.club_id = c.id AND m.status = 'approved') AS member_count,
-            (SELECT me.status FROM club_members me WHERE me.club_id = c.id AND me.user_id = ?) AS my_status
-     FROM clubs c
-     WHERE c.venue_id IN (${ids.map(() => '?').join(',')})
-     ORDER BY CASE c.recruit_status WHEN 'recruiting' THEN 0 WHEN 'closing_soon' THEN 1 ELSE 2 END, c.id`,
-    [req.user?.id ?? null, ...ids]
-  );
-  const byVenue = new Map(ids.map((id) => [id, []]));
-  clubs.forEach((c) =>
-    byVenue.get(c.venue_id).push({
-      id: c.id,
-      name: c.name,
-      description: c.description,
-      recruit_status: c.recruit_status,
-      recruit_status_label: RECRUIT_STATUS_LABEL[c.recruit_status],
-      member_count: c.member_count,
-      max_members: c.max_members,
-      is_public: c.is_public === 1,
-      my_status: c.my_status ?? null,
-    })
-  );
-
-  return res.json(venues.map((v) => ({ ...v, clubs: byVenue.get(v.id) })));
-});
-
 /* ------------------------------------------------------------------ */
-/* 장소 제보 — 로그인한 누구나 (관리자 승인 전까지 pending)              */
+/* 종목·장소·장소 제보 (routes/sports.js, routes/venues.js)              */
 /* ------------------------------------------------------------------ */
 
-// 종목 목록은 sports 테이블에서 관리한다 (관리자 /admin/sports). venues.sport 에는 종목명이 저장된다.
-const MAX_PENDING_REPORTS = 10; // 한 사람이 동시에 승인 대기로 둘 수 있는 제보 수 (도배 방지)
-// 대한민국 영역 대략적인 범위
-const KOREA_BOUNDS = { minLat: 33, maxLat: 39, minLng: 124, maxLng: 132 };
+// 장소 입력 검증·중복 확인·제보 저장 — 장소 제보, 동호회 개설(new_venue), 관리자 장소 수정이 함께 쓴다
+const venueHelpers = createVenueHelpers({ dbGet, dbRun });
+const { parseNewVenue, findNearbyVenue, countPendingReports, insertPendingVenue } = venueHelpers;
 
-/**
- * 새 장소 입력값 검증. 반환: { data: { name, sport, address, description, lat, lng } } | { error }
- * 종목은 sports 테이블의 활성 종목이어야 한다. (관리자 수정은 allowInactive 로 비활성 종목도 허용)
- */
-async function parseNewVenue(raw, { allowInactive = false } = {}) {
-  const b = raw || {};
-  const name = String(b.name || '').trim();
-  const sport = String(b.sport || '').trim();
-  const address = String(b.address || '').trim();
-  const description = b.description ? String(b.description).trim() : null;
-  const lat = Number(b.lat);
-  const lng = Number(b.lng);
-
-  if (name.length < 2 || name.length > 30) return { error: '장소 이름은 2~30자로 입력해 주세요.' };
-  const sportRow = sport ? await dbGet('SELECT is_active FROM sports WHERE name = ?', [sport]) : null;
-  if (!sportRow || (!allowInactive && sportRow.is_active !== 1)) return { error: '장소의 종목을 선택해 주세요.' };
-  if (b.lat === '' || b.lng === '' || b.lat == null || b.lng == null || !Number.isFinite(lat) || !Number.isFinite(lng)) {
-    return { error: '지도에서 장소 위치를 선택해 주세요.' };
-  }
-  if (lat < KOREA_BOUNDS.minLat || lat > KOREA_BOUNDS.maxLat || lng < KOREA_BOUNDS.minLng || lng > KOREA_BOUNDS.maxLng) {
-    return { error: '국내 위치만 등록할 수 있어요.' };
-  }
-  if (!address || address.length > 100) return { error: '주소는 1~100자로 입력해 주세요.' };
-  if (description && description.length > 200) return { error: '장소 설명은 200자 이내로 입력해 주세요.' };
-  // 위경도는 소수점 6자리(약 10cm)까지만 저장
-  return { data: { name, sport, address, description, lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) } };
-}
-
-/** 같은 이름의 장소가 근처(약 100m 이내)에 이미 있거나 제보돼 있는지 */
-const findNearbyVenue = (name, lat, lng) =>
-  dbGet(
-    `SELECT id, name, status FROM venues
-     WHERE name = ? AND status IN ('pending', 'approved')
-       AND ABS(lat - ?) < 0.001 AND ABS(lng - ?) < 0.001
-     ORDER BY CASE status WHEN 'approved' THEN 0 ELSE 1 END
-     LIMIT 1`,
-    [name, lat, lng]
-  );
-
-const countPendingReports = async (userId) =>
-  (await dbGet("SELECT COUNT(*) AS cnt FROM venues WHERE submitted_by = ? AND status = 'pending'", [userId])).cnt;
-
-const insertPendingVenue = async (v, userId) =>
-  (
-    await dbRun(
-      `INSERT INTO venues (name, sport, address, lat, lng, description, status, submitted_by)
-       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)`,
-      [v.name, v.sport, v.address, v.lat, v.lng, v.description, userId]
-    )
-  ).lastID;
-
-/**
- * POST /api/venues  (인증 필요)
- * Body: { name, sport, lat, lng, address, description? }
- * 장소만 단독으로 제보한다. (현재 프론트는 동호회 개설 화면의 new_venue 로 통합되어 이 API를 쓰지 않음)
- * status 는 요청 값과 상관없이 항상 'pending'.
- * 201 → { message, venue: { id, name, sport, address, lat, lng, description, status: 'pending' } }
- */
-app.post('/api/venues', authMiddleware, async (req, res) => {
-  const parsed = await parseNewVenue(req.body);
-  if (parsed.error) return res.status(400).json({ error: parsed.error });
-  const { name, lat, lng } = parsed.data;
-
-  const user = await dbGet('SELECT id FROM users WHERE id = ?', [req.user.id]);
-  if (!user) return res.status(401).json({ error: '유효하지 않은 사용자입니다. 다시 로그인해 주세요.' });
-
-  const dup = await findNearbyVenue(name, lat, lng);
-  if (dup) {
-    return res.status(409).json({
-      error: dup.status === 'approved' ? '이미 등록된 장소예요.' : '이미 제보되어 승인을 기다리고 있는 장소예요.',
-    });
-  }
-  if ((await countPendingReports(req.user.id)) >= MAX_PENDING_REPORTS) {
-    return res.status(409).json({ error: `승인 대기 중인 제보가 ${MAX_PENDING_REPORTS}개 이상이에요. 승인된 후 다시 제보해 주세요.` });
-  }
-
-  const lastID = await insertPendingVenue(parsed.data, req.user.id);
-  const venue = await dbGet(
-    'SELECT id, name, sport, address, lat, lng, description, status, created_at FROM venues WHERE id = ?',
-    [lastID]
-  );
-  return res.status(201).json({
-    message: '장소 제보가 완료되었습니다! 관리자 승인 후 지도에 표시됩니다.',
-    venue,
-  });
-});
+app.use('/api/sports', createSportsRouter({ dbAll }));
+app.use('/api/venues', createVenuesRouter({ dbGet, dbAll, venueHelpers }));
 
 /* ------------------------------------------------------------------ */
 /* 인증                                                                */
@@ -213,80 +53,6 @@ app.use('/api/auth', createAuthRouter({ dbGet, dbRun, signToken })); // routes/a
 /* ------------------------------------------------------------------ */
 /* 동호회                                                              */
 /* ------------------------------------------------------------------ */
-
-const RECRUIT_STATUS_LABEL = {
-  recruiting: '모집중',
-  closing_soon: '마감임박',
-  closed: '모집마감',
-};
-
-/**
- * GET /api/venues/:venueId/clubs
- * 특정 장소에 속한 동호회 목록 + 모집 상태 + 현재 인원(승인된 멤버 수)
- * 로그인 토큰을 함께 보내면 각 동호회에 대한 내 가입 상태(my_status)도 포함된다.
- * 200 → { venue: { id, name, sport, address, ... }, clubs: [...] }
- */
-app.get('/api/venues/:venueId/clubs', optionalAuth, async (req, res) => {
-  const venueId = Number(req.params.venueId);
-  if (!Number.isInteger(venueId) || venueId <= 0) {
-    return res.status(400).json({ error: '잘못된 장소 ID입니다.' });
-  }
-
-  const venue = await dbGet(
-    "SELECT id, name, sport, address, phone, description, image_url FROM venues WHERE id = ? AND status = 'approved'",
-    [venueId]
-  );
-  if (!venue) {
-    return res.status(404).json({ error: '장소를 찾을 수 없습니다.' });
-  }
-
-  const rows = await dbAll(
-    `
-    SELECT c.id, c.name, c.description, c.is_public, c.recruit_status,
-           c.max_members, c.monthly_fee, c.skill_level, c.activity_time,
-           c.cover_image, c.created_at,
-           (c.created_at >= datetime('now', '-30 days')) AS is_new,
-           u.id AS owner_id, u.nickname AS owner_nickname,
-           COUNT(m.id) AS member_count,
-           (SELECT me.status FROM club_members me
-             WHERE me.club_id = c.id AND me.user_id = ?) AS my_status
-    FROM clubs c
-    JOIN users u ON u.id = c.owner_id
-    LEFT JOIN club_members m ON m.club_id = c.id AND m.status = 'approved'
-    WHERE c.venue_id = ?
-    GROUP BY c.id
-    ORDER BY CASE c.recruit_status
-               WHEN 'recruiting' THEN 0
-               WHEN 'closing_soon' THEN 1
-               ELSE 2
-             END,
-             c.id
-    `,
-    [req.user?.id ?? null, venueId]
-  );
-
-  const clubs = rows.map((c) => ({
-    id: c.id,
-    name: c.name,
-    description: c.description,
-    is_public: c.is_public === 1,
-    recruit_status: c.recruit_status,
-    recruit_status_label: RECRUIT_STATUS_LABEL[c.recruit_status],
-    member_count: c.member_count,
-    max_members: c.max_members,
-    monthly_fee: c.monthly_fee,
-    skill_level: c.skill_level,
-    activity_time: c.activity_time,
-    is_new: c.is_new === 1, // 생성 30일 이내
-    cover_image: c.cover_image,
-    owner: { id: c.owner_id, nickname: c.owner_nickname },
-    // 내 가입 상태: null(미신청) | pending | approved | rejected | left  (비로그인이면 항상 null)
-    my_status: c.my_status ?? null,
-    created_at: c.created_at,
-  }));
-
-  return res.json({ venue, clubs });
-});
 
 /**
  * POST /api/clubs/:clubId/join  (인증 필요)

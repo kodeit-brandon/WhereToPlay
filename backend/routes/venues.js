@@ -49,8 +49,8 @@ function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
     }
     if (q) {
       const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-      where.push(`(v.name LIKE ? ESCAPE '\\' OR v.address LIKE ? ESCAPE '\\'
-                   OR EXISTS (SELECT 1 FROM clubs cq WHERE cq.venue_id = v.id AND cq.name LIKE ? ESCAPE '\\'))`);
+      where.push(`(v.name ILIKE ? ESCAPE '\\' OR v.address ILIKE ? ESCAPE '\\'
+                   OR EXISTS (SELECT 1 FROM clubs cq WHERE cq.venue_id = v.id AND cq.name ILIKE ? ESCAPE '\\'))`);
       params.push(like, like, like);
     }
 
@@ -158,7 +158,7 @@ function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
       SELECT c.id, c.name, c.description, c.is_public, c.recruit_status,
              c.max_members, c.monthly_fee, c.skill_level, c.activity_time,
              c.cover_image, c.created_at,
-             (c.created_at >= datetime('now', '-30 days')) AS is_new,
+             (c.created_at >= (now() AT TIME ZONE 'UTC') - INTERVAL '30 days')::int AS is_new,
              u.id AS owner_id, u.nickname AS owner_nickname,
              COUNT(m.id) AS member_count,
              (SELECT me.status FROM club_members me
@@ -167,7 +167,7 @@ function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
       JOIN users u ON u.id = c.owner_id
       LEFT JOIN club_members m ON m.club_id = c.id AND m.status = 'approved'
       WHERE c.venue_id = ?
-      GROUP BY c.id
+      GROUP BY c.id, u.id
       ORDER BY CASE c.recruit_status
                  WHEN 'recruiting' THEN 0
                  WHEN 'closing_soon' THEN 1

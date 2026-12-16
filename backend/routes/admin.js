@@ -4,10 +4,10 @@
  * server.js 에서 분리했다(동작은 그대로). 모든 요청은 authMiddleware + adminMiddleware 를 거친다.
  *
  * 사용 예)
- *   app.use('/api/admin', createAdminRouter({ dbGet, dbAll, dbRun, parseNewVenue, onClubDeleted }));
+ *   app.use('/api/admin', createAdminRouter({ dbGet, dbAll, dbRun, dbTransaction, parseNewVenue, onClubDeleted }));
  *
  * deps
- *   dbGet, dbAll, dbRun : db.js 의 헬퍼
+ *   dbGet, dbAll, dbRun, dbTransaction : db.js 의 헬퍼
  *   parseNewVenue       : 장소 입력 검증 (사용자 제보와 같은 규칙으로 관리자 수정도 검증)
  *   onClubDeleted(id)   : 동호회 삭제 후 호출 — 채팅방 소켓 정리 등 (socket.io 는 server.js 에 있다)
  */
@@ -15,7 +15,7 @@ const express = require('express');
 const authMiddleware = require('../middleware/authMiddleware');
 const createAdminMiddleware = require('../middleware/adminMiddleware');
 
-function createAdminRouter({ dbGet, dbAll, dbRun, parseNewVenue, onClubDeleted = () => {} }) {
+function createAdminRouter({ dbGet, dbAll, dbRun, dbTransaction, parseNewVenue, onClubDeleted = () => {} }) {
   const adminRouter = express.Router();
   adminRouter.use(authMiddleware, createAdminMiddleware(dbGet));
 
@@ -91,7 +91,7 @@ function createAdminRouter({ dbGet, dbAll, dbRun, parseNewVenue, onClubDeleted =
       params.push(status);
     }
     if (req.query.q) {
-      where.push("(v.name LIKE ? ESCAPE '\\' OR v.address LIKE ? ESCAPE '\\')");
+      where.push("(v.name ILIKE ? ESCAPE '\\' OR v.address ILIKE ? ESCAPE '\\')");
       params.push(likeParam(req.query.q), likeParam(req.query.q));
     }
     const rows = await dbAll(
@@ -102,8 +102,8 @@ function createAdminRouter({ dbGet, dbAll, dbRun, parseNewVenue, onClubDeleted =
       [...params, limit]
     );
     const c = await dbGet(`
-      SELECT SUM(status = 'pending') AS pending, SUM(status = 'approved') AS approved,
-             SUM(status = 'rejected') AS rejected, COUNT(*) AS total FROM venues`);
+      SELECT SUM((status = 'pending')::int) AS pending, SUM((status = 'approved')::int) AS approved,
+             SUM((status = 'rejected')::int) AS rejected, COUNT(*) AS total FROM venues`);
     return res.json({
       venues: rows.map(adminVenueDto),
       counts: { pending: c.pending || 0, approved: c.approved || 0, rejected: c.rejected || 0, all: c.total || 0 },
@@ -208,7 +208,7 @@ function createAdminRouter({ dbGet, dbAll, dbRun, parseNewVenue, onClubDeleted =
     const params = [];
     let where = '';
     if (req.query.q) {
-      where = "WHERE c.name LIKE ? ESCAPE '\\' OR v.name LIKE ? ESCAPE '\\' OR u.nickname LIKE ? ESCAPE '\\'";
+      where = "WHERE c.name ILIKE ? ESCAPE '\\' OR v.name ILIKE ? ESCAPE '\\' OR u.nickname ILIKE ? ESCAPE '\\'";
       params.push(likeParam(req.query.q), likeParam(req.query.q), likeParam(req.query.q));
     }
     const rows = await dbAll(
@@ -265,7 +265,7 @@ function createAdminRouter({ dbGet, dbAll, dbRun, parseNewVenue, onClubDeleted =
     const params = [];
     let where = '';
     if (req.query.q) {
-      where = "WHERE u.nickname LIKE ? ESCAPE '\\' OR u.email LIKE ? ESCAPE '\\'";
+      where = "WHERE u.nickname ILIKE ? ESCAPE '\\' OR u.email ILIKE ? ESCAPE '\\'";
       params.push(likeParam(req.query.q), likeParam(req.query.q));
     }
     const rows = await dbAll(
@@ -393,18 +393,13 @@ function createAdminRouter({ dbGet, dbAll, dbRun, parseNewVenue, onClubDeleted =
       return res.status(409).json({ error: `'${d.name}' 종목이 이미 있어요.` });
     }
 
-    let syncedVenues = 0;
-    await dbRun('BEGIN IMMEDIATE');
-    try {
-      await dbRun(`UPDATE sports SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, [...keys.map((k) => d[k]), id]);
-      if (renamed) {
-        syncedVenues = (await dbRun('UPDATE venues SET sport = ? WHERE sport = ?', [d.name, current.name])).changes;
-      }
-      await dbRun('COMMIT');
-    } catch (err) {
-      await dbRun('ROLLBACK').catch(() => {});
-      throw err;
-    }
+    // 종목 수정과 장소 종목명 바꾸기를 한 트랜잭션으로 (중간에 실패하면 둘 다 되돌린다)
+    const steps = [
+      { sql: `UPDATE sports SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, params: [...keys.map((k) => d[k]), id] },
+    ];
+    if (renamed) steps.push({ sql: 'UPDATE venues SET sport = ? WHERE sport = ?', params: [d.name, current.name] });
+    const results = await dbTransaction(steps);
+    const syncedVenues = renamed ? results[1].changes : 0;
 
     const row = await dbGet(`${ADMIN_SPORT_SELECT} WHERE s.id = ?`, [id]);
     let message = '종목을 수정했습니다.';

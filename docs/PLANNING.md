@@ -76,7 +76,7 @@ flowchart LR
 | 지도 | 카카오맵 JavaScript SDK | 지도 탐색, 장소 위치 선택 |
 | 백엔드 | Node.js, Express 5 | REST API 약 48개 (관리자 14개 포함) |
 | 실시간 | socket.io | 동호회 채팅 입장·전송 |
-| 데이터베이스 | SQLite (sqlite3) | `setup_db.js`로 테이블 생성 + 샘플 데이터 |
+| 데이터베이스 | PostgreSQL (pg) | 2026-12-16 SQLite에서 옮김. `migrations/*.sql`로 테이블, `setup_db.js`로 샘플 데이터. 실행 방법은 `backend/README.md` |
 | 인증 | JWT, bcrypt | 토큰 유효기간 기본 7일, 관리자 여부는 `is_admin` |
 | 테스트 | Jest + Testing Library (프론트엔드) | 화면 테스트 112개, 백엔드 테스트 없음 |
 
@@ -97,7 +97,7 @@ flowchart LR
 
 - `backend/server.js`: 모든 API와 socket.io 처리
 - `backend/middleware`: 로그인·관리자 권한 검사
-- `backend/setup_db.js`, `migrate_club_roles.js`: DB 생성, 직책 구조 마이그레이션
+- `backend/migrations`, `setup_db.js`, `migrate.js`: 테이블 정의(마이그레이션), 개발 DB 초기화·샘플 데이터, 마이그레이션 적용
 - `frontend/src/pages`: 화면 13개 (Home, Explore, VenueDetail, ClubDetail, ClubCreate, ClubManage, ClubChat, ScheduleForm, MySchedules, MyClubs, MyPage, Login, Register)
 - `frontend/src/admin`: 관리자 화면 5개 (대시보드, 장소, 동호회, 사용자, 종목)
 - `frontend/src/components`, `api`, `location`, `realtime`: 공통 UI, API 호출, 동네 위치 상태, 채팅 소켓
@@ -138,7 +138,7 @@ flowchart LR
 - [x] 카카오맵 키 정리: 예시 파일에서 값 제거, 허용 도메인 제한
 - [x] 백엔드 권한 테스트: 가입 승인, 직책 권한, 강퇴·위임·삭제, 관리자 API
 - [x] `server.js`를 기능별 파일로 분리 (동작은 그대로, 테스트로 확인)
-- [ ] PostgreSQL 전환(개발용): SQLite 대신 로컬 PostgreSQL로 개발·테스트한다. 호스팅은 정하지 않고 배포 환경 항목에서 정한다 (2026-12-16 브랜든이 정한 순서 2번)
+- [x] PostgreSQL 전환(개발용): SQLite 대신 로컬 PostgreSQL로 개발·테스트한다. 호스팅은 정하지 않고 배포 환경 항목에서 정한다 (2026-12-16 브랜든이 정한 순서 2번)
 - [ ] 장소 목록 API를 지도에 보이는 영역(남서·북동 좌표)만 불러오게 바꾸기: 전국 데이터를 넣으면 장소가 수천 곳이 돼서 전부 한 번에 보내면 지도 첫 화면이 느려진다 (순서 3번)
 - [ ] 한 장소에 여러 종목 + 중복 방지 칸: 장소-종목 연결 표(`venue_sports`)와 출처 칸(`source`, `source_id`)을 더한다 (순서 4번)
 - [ ] 전국 체육시설 목록 미리 넣기: 공공 데이터에서 공공 체육시설과 신고된 사설 체육시설을 받아 장소로 미리 등록하고, 동호회 등록 때 이 목록에서 고르게 하기 (순서 5번, 출처는 아래 결정 사항 참고). **브랜든이 두 파일(전국공공시설개방정보 표준데이터, 생활 체육시설업 CSV)을 받아 올려 줘야 시작할 수 있다.** 파일이 없으면 자동 작업은 이 항목을 건너뛴다

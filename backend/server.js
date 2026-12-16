@@ -1,5 +1,4 @@
 require('dotenv').config();
-const path = require('path');
 const http = require('http');
 const express = require('express');
 const cors = require('cors');
@@ -7,6 +6,7 @@ const { Server: SocketServer } = require('socket.io');
 const jwt = require('jsonwebtoken');
 const authMiddleware = require('./middleware/authMiddleware');
 const createDb = require('./db');
+const { isConstraintError } = createDb;
 const createAdminRouter = require('./routes/admin');
 const createAuthRouter = require('./routes/auth');
 const createUsersRouter = require('./routes/users');
@@ -15,6 +15,7 @@ const createVenuesRouter = require('./routes/venues');
 const { createSignToken } = require('./lib/users');
 const { createVenueHelpers, MAX_PENDING_REPORTS } = require('./lib/venues');
 const createSchedulesRouter = require('./routes/schedules');
+const { pendingMigrations } = require('./lib/migrate');
 const {
   createClubAuth,
   PRESIDENT_ROLE,
@@ -26,7 +27,7 @@ const {
 const { optionalInt, idParamPlain } = require('./lib/params');
 
 const PORT = process.env.PORT || 5001;
-const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'wheretoplay.db');
+const DATABASE_URL = process.env.DATABASE_URL;
 const JWT_SECRET = process.env.JWT_SECRET;
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d';
 
@@ -35,7 +36,8 @@ if (!JWT_SECRET) {
   process.exit(1);
 }
 
-const { db, dbGet, dbAll, dbRun, dbTransaction } = createDb(DB_PATH);
+const db = createDb(DATABASE_URL);
+const { dbGet, dbAll, dbRun, dbTransaction } = db;
 
 const signToken = createSignToken(JWT_SECRET, JWT_EXPIRES_IN);
 
@@ -132,7 +134,7 @@ app.post('/api/clubs/:clubId/join', authMiddleware, async (req, res) => {
     }
   } catch (err) {
     // 같은 요청이 동시에 두 번 들어온 경우 UNIQUE 제약 위반
-    if (err.code === 'SQLITE_CONSTRAINT') {
+    if (isConstraintError(err)) {
       return res.status(409).json({ error: '이미 가입 신청한 동호회입니다. 회장의 승인을 기다려주세요.', status: 'pending' });
     }
     throw err;
@@ -262,7 +264,7 @@ app.put('/api/clubs/:clubId/members/:userId', authMiddleware, async (req, res) =
   // status = 'pending' 조건을 걸어 동시에 두 운영진이 처리해도 한 번만 반영되게 한다
   const { changes } = await dbRun(
     `UPDATE club_members
-     SET status = ?, joined_at = CASE WHEN ? = 'approved' THEN CURRENT_TIMESTAMP ELSE joined_at END
+     SET status = ?, joined_at = CASE WHEN ? = 'approved' THEN (now() AT TIME ZONE 'UTC') ELSE joined_at END
      WHERE id = ? AND status = 'pending'`,
     [nextStatus, nextStatus, target.id]
   );
@@ -359,7 +361,7 @@ async function getClubRoomId(clubId) {
   const existing = await find();
   if (existing) return existing.id;
   // 동시에 처음 입장하는 경우를 대비해 OR IGNORE 후 다시 조회
-  await dbRun("INSERT OR IGNORE INTO chat_rooms (type, club_id) VALUES ('club', ?)", [clubId]);
+  await dbRun("INSERT INTO chat_rooms (type, club_id) VALUES ('club', ?) ON CONFLICT DO NOTHING", [clubId]);
   return (await find()).id;
 }
 
@@ -421,8 +423,9 @@ async function createDefaultClubRoles(clubId) {
   for (const r of DEFAULT_CLUB_ROLES) {
     // eslint-disable-next-line no-await-in-loop
     await dbRun(
-      `INSERT OR IGNORE INTO club_roles (club_id, name, can_manage_schedules, can_manage_members, can_manage_club, sort_order)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO club_roles (club_id, name, can_manage_schedules, can_manage_members, can_manage_club, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT DO NOTHING`,
       [clubId, r.name, r.schedules, r.members, r.club, r.sort_order]
     );
   }
@@ -527,13 +530,13 @@ app.post('/api/clubs', authMiddleware, async (req, res) => {
     ).lastID;
     // 개설자 = 회장으로 즉시 가입 승인
     await dbRun(
-      "INSERT INTO club_members (club_id, user_id, role, status, joined_at) VALUES (?, ?, 'admin', 'approved', CURRENT_TIMESTAMP)",
+      "INSERT INTO club_members (club_id, user_id, role, status, joined_at) VALUES (?, ?, 'admin', 'approved', (now() AT TIME ZONE 'UTC'))",
       [clubId, req.user.id]
     );
     await createDefaultClubRoles(clubId);
     const roomId = await getClubRoomId(clubId);
     await dbRun(
-      "INSERT INTO messages (room_id, sender_id, content, type, created_at) VALUES (?, ?, ?, 'system', datetime('now', 'localtime'))",
+      "INSERT INTO messages (room_id, sender_id, content, type, created_at) VALUES (?, ?, ?, 'system', LOCALTIMESTAMP(0))",
       [roomId, req.user.id, `${name} 단체방이 생성되었습니다.`]
     );
   } catch (err) {
@@ -582,7 +585,7 @@ app.use('/api/users', createUsersRouter({ dbGet, dbRun, signToken }));
 async function cleanupDepartedMember(clubId, userId) {
   await dbRun(
     `DELETE FROM rsvps WHERE user_id = ? AND schedule_id IN
-       (SELECT id FROM schedules WHERE club_id = ? AND start_at > datetime('now', 'localtime'))`,
+       (SELECT id FROM schedules WHERE club_id = ? AND start_at > LOCALTIMESTAMP(0))`,
     [userId, clubId]
   );
   const sockets = await io.in(chatRoomName(clubId)).fetchSockets();
@@ -861,7 +864,7 @@ app.post('/api/clubs/:clubId/roles', authMiddleware, async (req, res) => {
   const d = parsed.data;
 
   const { cnt, maxOrder } = await dbGet(
-    'SELECT COUNT(*) AS cnt, MAX(sort_order) AS maxOrder FROM club_roles WHERE club_id = ?',
+    'SELECT COUNT(*) AS cnt, MAX(sort_order) AS "maxOrder" FROM club_roles WHERE club_id = ?',
     [ctx.club.id]
   );
   if (cnt >= MAX_CLUB_ROLES) return res.status(409).json({ error: `직책은 최대 ${MAX_CLUB_ROLES}개까지 만들 수 있어요.` });
@@ -884,7 +887,7 @@ app.post('/api/clubs/:clubId/roles', authMiddleware, async (req, res) => {
       ]
     ));
   } catch (err) {
-    if (err.code === 'SQLITE_CONSTRAINT') return res.status(409).json({ error: `'${d.name}' 직책이 이미 있어요.` });
+    if (isConstraintError(err)) return res.status(409).json({ error: `'${d.name}' 직책이 이미 있어요.` });
     throw err;
   }
   const row = await dbGet(`${CLUB_ROLE_SELECT} WHERE r.id = ?`, [lastID]);
@@ -928,7 +931,7 @@ app.put('/api/clubs/:clubId/roles/:roleId', authMiddleware, async (req, res) => 
       found.role.id,
     ]);
   } catch (err) {
-    if (err.code === 'SQLITE_CONSTRAINT') return res.status(409).json({ error: `'${d.name}' 직책이 이미 있어요.` });
+    if (isConstraintError(err)) return res.status(409).json({ error: `'${d.name}' 직책이 이미 있어요.` });
     throw err;
   }
   const row = await dbGet(`${CLUB_ROLE_SELECT} WHERE r.id = ?`, [found.role.id]);
@@ -967,6 +970,7 @@ const adminRouter = createAdminRouter({
   dbGet,
   dbAll,
   dbRun,
+  dbTransaction,
   parseNewVenue,
   // io 는 아래에서 만들어지지만, 이 함수는 요청 처리 중에만 불리므로 그때는 이미 준비돼 있다
   onClubDeleted: (clubId) => io.in(chatRoomName(clubId)).socketsLeave(chatRoomName(clubId)),
@@ -1066,7 +1070,7 @@ io.on('connection', (socket) => {
 
       const roomId = await getClubRoomId(clubId);
       const { lastID } = await dbRun(
-        "INSERT INTO messages (room_id, sender_id, content, type, created_at) VALUES (?, ?, ?, 'text', datetime('now', 'localtime'))",
+        "INSERT INTO messages (room_id, sender_id, content, type, created_at) VALUES (?, ?, ?, 'text', LOCALTIMESTAMP(0))",
         [roomId, socket.user.id, content]
       );
       const message = messageDto(await dbGet(`${MESSAGE_SELECT} WHERE m.id = ?`, [lastID]));
@@ -1080,11 +1084,25 @@ io.on('connection', (socket) => {
 });
 
 // `node server.js` 로 직접 실행할 때만 포트를 연다. 테스트에서는 require 해서 app 만 쓴다.
+// 적용하지 않은 마이그레이션이 있으면 대부분의 API가 실패하므로 서버를 띄우지 않고 알려준다.
 if (require.main === module) {
-  server.listen(PORT, () => {
-    console.log(`🚀 WhereToPlay API 서버 실행 중: http://localhost:${PORT}`);
-    console.log('💬 Socket.io 실시간 채팅 활성화');
-  });
+  pendingMigrations(db.pool)
+    .then((pending) => {
+      if (pending.length > 0) {
+        console.error(`❌ 적용하지 않은 DB 마이그레이션이 있습니다: ${pending.join(', ')}`);
+        console.error('   `npm run db:migrate` (데이터 유지) 또는 `npm run setup-db` (샘플 데이터로 초기화)를 먼저 실행하세요.');
+        process.exit(1);
+      }
+      server.listen(PORT, () => {
+        console.log(`🚀 WhereToPlay API 서버 실행 중: http://localhost:${PORT}`);
+        console.log('💬 Socket.io 실시간 채팅 활성화');
+      });
+    })
+    .catch((err) => {
+      console.error(`❌ DB 연결 실패: ${err.message}`);
+      console.error('   PostgreSQL 이 실행 중인지, backend/.env 의 DATABASE_URL 이 맞는지 확인하세요.');
+      process.exit(1);
+    });
 }
 
 module.exports = { app, server, db };

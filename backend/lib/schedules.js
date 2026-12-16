@@ -35,12 +35,12 @@ const SCHEDULE_SELECT = `
          s.rsvp_deadline, s.created_at,
          v.id AS venue_id, v.name AS venue_name, v.address AS venue_address,
          u.id AS creator_id, u.nickname AS creator_nickname,
-         COALESCE(SUM(r.response = 'attend'), 0) AS attend_count,
-         COALESCE(SUM(r.response = 'maybe'), 0)  AS maybe_count,
-         COALESCE(SUM(r.response = 'absent'), 0) AS absent_count,
+         COALESCE(SUM((r.response = 'attend')::int), 0) AS attend_count,
+         COALESCE(SUM((r.response = 'maybe')::int), 0)  AS maybe_count,
+         COALESCE(SUM((r.response = 'absent')::int), 0) AS absent_count,
          (SELECT me.response FROM rsvps me WHERE me.schedule_id = s.id AND me.user_id = ?) AS my_response,
-         (s.start_at <= datetime('now', 'localtime')) AS is_started,
-         (s.rsvp_deadline IS NOT NULL AND s.rsvp_deadline <= datetime('now', 'localtime')) AS is_deadline_passed
+         (s.start_at <= LOCALTIMESTAMP(0))::int AS is_started,
+         (s.rsvp_deadline IS NOT NULL AND s.rsvp_deadline <= LOCALTIMESTAMP(0))::int AS is_deadline_passed
   FROM schedules s
   LEFT JOIN venues v ON v.id = s.venue_id
   LEFT JOIN users u ON u.id = s.created_by
@@ -79,7 +79,7 @@ function scheduleDto(s) {
 function createScheduleHelpers({ dbGet, dbAll }) {
   /** 일정 상세 + 응답자 명단(닉네임만 공개) */
   async function getScheduleDetail(scheduleId, userId) {
-    const row = await dbGet(`${SCHEDULE_SELECT} WHERE s.id = ? GROUP BY s.id`, [userId, scheduleId]);
+    const row = await dbGet(`${SCHEDULE_SELECT} WHERE s.id = ? GROUP BY s.id, v.id, u.id`, [userId, scheduleId]);
     if (!row) return null;
     const people = await dbAll(
       `SELECT r.user_id, r.response, r.comment, u.nickname, u.profile_image

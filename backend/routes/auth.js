@@ -11,6 +11,7 @@
  *   signToken    : lib/users.js 의 createSignToken(JWT_SECRET, JWT_EXPIRES_IN) 결과
  */
 const express = require('express');
+const { isConstraintError } = require('../db');
 const bcrypt = require('bcrypt');
 const authMiddleware = require('../middleware/authMiddleware');
 const { EMAIL_RE, BCRYPT_ROUNDS, publicUser } = require('../lib/users');
@@ -54,7 +55,7 @@ function createAuthRouter({ dbGet, dbRun, signToken }) {
       return res.status(201).json({ token: signToken(user), user: publicUser(user) });
     } catch (err) {
       // 동시에 같은 이메일로 가입한 경우 UNIQUE 제약 위반
-      if (err.code === 'SQLITE_CONSTRAINT') {
+      if (isConstraintError(err)) {
         return res.status(409).json({ error: '이미 가입된 이메일입니다.' });
       }
       throw err;

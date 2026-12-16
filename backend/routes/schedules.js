@@ -40,8 +40,8 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }) {
     const past = req.query.scope === 'past';
     const rows = await dbAll(
       `${SCHEDULE_SELECT}
-       WHERE s.club_id = ? AND s.start_at ${past ? '<' : '>='} datetime('now', 'localtime')
-       GROUP BY s.id
+       WHERE s.club_id = ? AND s.start_at ${past ? '<' : '>='} LOCALTIMESTAMP(0)
+       GROUP BY s.id, v.id, u.id
        ORDER BY s.start_at ${past ? 'DESC' : 'ASC'}
        LIMIT 30`,
       [req.user.id, ctx.club.id]
@@ -129,8 +129,8 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }) {
 
     const schedule = await dbGet(
       `SELECT id, club_id, capacity,
-              (start_at <= datetime('now', 'localtime')) AS is_started,
-              (rsvp_deadline IS NOT NULL AND rsvp_deadline <= datetime('now', 'localtime')) AS is_deadline_passed
+              (start_at <= LOCALTIMESTAMP(0))::int AS is_started,
+              (rsvp_deadline IS NOT NULL AND rsvp_deadline <= LOCALTIMESTAMP(0))::int AS is_deadline_passed
        FROM schedules WHERE id = ?`,
       [scheduleId]
     );
@@ -145,15 +145,15 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }) {
     // 정원 확인과 저장을 한 문장으로 처리해서, 동시에 '참석'이 몰려도 정원을 넘지 않게 한다
     const { changes } = await dbRun(
       `INSERT INTO rsvps (schedule_id, user_id, response, comment, updated_at)
-       SELECT ?, ?, ?, ?, CURRENT_TIMESTAMP
-       WHERE ? <> 'attend'
+       SELECT ?::int, ?::int, ?, ?, (now() AT TIME ZONE 'UTC')
+       WHERE ?::text <> 'attend'
           OR (SELECT capacity FROM schedules WHERE id = ?) IS NULL
           OR (SELECT COUNT(*) FROM rsvps WHERE schedule_id = ? AND response = 'attend' AND user_id <> ?)
              < (SELECT capacity FROM schedules WHERE id = ?)
        ON CONFLICT (schedule_id, user_id) DO UPDATE SET
          response = excluded.response,
          comment = COALESCE(excluded.comment, rsvps.comment),
-         updated_at = CURRENT_TIMESTAMP`,
+         updated_at = (now() AT TIME ZONE 'UTC')`,
       [scheduleId, req.user.id, response, comment, response, scheduleId, scheduleId, req.user.id, scheduleId]
     );
     if (changes === 0) {
@@ -169,7 +169,7 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }) {
     const scheduleId = idParamPlain(scheduleIdRaw);
     if (!scheduleId) return { status: 400, error: '잘못된 일정 ID입니다.' };
     const schedule = await dbGet(
-      "SELECT id, club_id, title, (start_at <= datetime('now', 'localtime')) AS is_started FROM schedules WHERE id = ?",
+      "SELECT id, club_id, title, (start_at <= LOCALTIMESTAMP(0))::int AS is_started FROM schedules WHERE id = ?",
       [scheduleId]
     );
     if (!schedule) return { status: 404, error: '일정을 찾을 수 없습니다.' };
@@ -244,7 +244,7 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }) {
     // 일정 장소(s.venue_id)가 승인된 장소면 그곳을, 아니면(삭제·대기) 동호회 기본 장소를 보여준다
     const rows = await dbAll(
       `SELECT s.id, s.title, s.start_at, s.end_at, s.capacity, s.fee,
-              (s.rsvp_deadline IS NOT NULL AND s.rsvp_deadline <= datetime('now', 'localtime')) AS is_deadline_passed,
+              (s.rsvp_deadline IS NOT NULL AND s.rsvp_deadline <= LOCALTIMESTAMP(0))::int AS is_deadline_passed,
               c.id AS club_id, c.name AS club_name,
               cv.id AS club_venue_id, cv.sport AS sport,
               COALESCE(v.id, cv.id) AS venue_id,
@@ -259,11 +259,11 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }) {
        LEFT JOIN venues v ON v.id = s.venue_id AND v.status = 'approved'
        WHERE c.is_public = 1
          AND cv.status = 'approved'
-         AND s.start_at >= datetime('now', 'localtime')
-         AND s.start_at < datetime('now', 'localtime', ?)
+         AND s.start_at >= LOCALTIMESTAMP(0)
+         AND s.start_at < LOCALTIMESTAMP(0) + make_interval(days => ?::int)
        ORDER BY s.start_at ASC, s.id ASC
        LIMIT ?`,
-      [`+${days} days`, limit]
+      [days, limit]
     );
 
     return res.json({
@@ -316,7 +316,7 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }) {
        LEFT JOIN venues v ON v.id = s.venue_id
        WHERE r.user_id = ?
          AND r.response IN (${responses.map(() => '?').join(',')})
-         AND s.start_at >= datetime('now', 'localtime')
+         AND s.start_at >= LOCALTIMESTAMP(0)
          AND (c.owner_id = r.user_id OR EXISTS (
                SELECT 1 FROM club_members m
                WHERE m.club_id = c.id AND m.user_id = r.user_id AND m.status = 'approved'))

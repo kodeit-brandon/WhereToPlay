@@ -2,6 +2,21 @@
 
 최신 기록이 맨 위에 온다. 작업 규칙은 `RULES.md`를 본다.
 
+## 2026-12-16 (추가 회차 2: PostgreSQL 전환, 개발용)
+- 한 일: 백엔드 DB를 SQLite(sqlite3)에서 PostgreSQL(pg)로 옮겼다. 개발·테스트용 로컬 PostgreSQL 기준이고 호스팅은 정하지 않았다. API 응답 모양은 그대로다.
+  - `backend/db.js`: pg 연결 풀. SQL 은 계속 `?` 로 쓰고 보내기 직전에 `$1…` 로 바꾼다(따옴표·주석 안은 그대로). `dbRun` 은 INSERT 에 `RETURNING id` 를 붙여 `{ lastID, changes }` 를 유지한다. bigint→숫자, timestamp→'YYYY-MM-DD HH:MM:SS' 문자열, date→문자열로 받는다. 연결 시간대를 Node 프로세스 시간대로 맞춰 SQLite `datetime('now','localtime')` 과 같은 기준이 되게 했다. `dbTransaction` 은 한 연결에서 BEGIN~COMMIT. `isConstraintError`(오류 코드 23xxx)가 `SQLITE_CONSTRAINT` 검사를 대신한다.
+  - 테이블: `backend/migrations/001_initial_schema.sql` (+ `lib/migrate.js`, `npm run db:migrate`). 적용한 파일은 `schema_migrations` 에 남는다. 서버는 적용 안 된 마이그레이션이 있으면 안내하고 멈춘다. `setup_db.js` 는 DB가 없으면 만들고, 테이블을 지운 뒤 마이그레이션 + 샘플 데이터. SQLite 전용 `migrate_club_roles.js` 는 지웠다.
+  - SQL 수정: `datetime(...)` → `LOCALTIMESTAMP(0)` 등, `CURRENT_TIMESTAMP` → `(now() AT TIME ZONE 'UTC')`(SQLite 처럼 UTC), 참/거짓 식은 `::int`, `SUM(x = 'y')` → `SUM((x = 'y')::int)`, `INSERT OR IGNORE` → `ON CONFLICT DO NOTHING`, `LIKE` → `ILIKE`(SQLite 처럼 영문 대소문자 무시), `GROUP BY` 에 함께 고르는 표의 id 추가, 참석 투표 INSERT…SELECT 의 자리표시자 형 지정, `maxOrder` 별칭 따옴표, 관리자 종목 이름 바꾸기의 수동 BEGIN 을 `dbTransaction` 으로.
+  - 테스트: 파일마다 임시 PostgreSQL DB(`wtp_test_…`)를 만들고 끝나면 지운다(`TEST_DATABASE_URL` → `.env` 의 `DATABASE_URL` 서버 사용). 시간대 UTC·Asia/Seoul·America/Los_Angeles 로 돌려 모두 통과했다.
+  - 문서: `backend/README.md`(신규, Mac 설치·실행), `backend/.env.example`(DATABASE_URL), 기획서 기술 구조 표.
+  - PostGIS 는 쓰지 않았다. 지도 영역 검색은 위경도 범위 + 인덱스로 충분하고, 쓰면 Mac·서버마다 확장 설치가 하나 더 필요하다. 반경·거리순을 DB에서 해야 할 때 다시 본다.
+- 이유: 브랜든이 정한 순서(2026-12-16)의 2번.
+- 변경 파일: backend/db.js, backend/lib/migrate.js·migrate.js·migrations/001_initial_schema.sql(신규), backend/setup_db.js, backend/server.js, backend/routes/admin.js·auth.js·schedules.js·venues.js, backend/lib/schedules.js, backend/tests/helpers.js, backend/package.json(pg 추가, sqlite3 제거, db:migrate), backend/README.md(신규), backend/.env.example, frontend 주석 3곳
+- 테스트: 통과 — 백엔드 297개(PostgreSQL 16), 프론트엔드 124개. 임시 DB로 `node server.js` 를 띄워 로그인·장소·번개·일정·채팅·내 동호회 응답 확인.
+- 다음 할 일: 3번 지도 영역만 불러오기.
+- 결정 필요: 없음 (예전 SQLite 개발 데이터는 옮기지 않았다. 샘플 데이터로 다시 만든다)
+- 제안: 시각 칸을 지금은 SQLite 때 동작에 맞춰 '시간대 없는 시각'으로 두었다. 실제 배포 전에 `timestamptz` 로 바꾸고 응답을 ISO 형식으로 통일하면 서버 위치(시간대)에 덜 묶인다. 프론트엔드 날짜 표시도 함께 바꿔야 해서 따로 하는 게 좋다.
+
 ## 2026-12-16 (추가 회차 1: server.js 분리 4차)
 - 한 일: `server.js` 기능별 분리 4차(일정·참석 + 동호회 권한 함수). 동작은 바꾸지 않고 코드를 옮기기만 했다. `server.js`는 1,627줄 → 1,090줄.
   - 옮기기 전에 테스트를 먼저 추가했다: `schedules.test.js` 19개. 일정 목록(401·403·400·404, 예정/지난 구분과 정렬, 참석 집계, 마감 사유, `can_manage`), 일정 상세(응답자 명단, 이메일·전화번호 없음), 참석 투표(잘못된 값, 지난 일정·투표 마감 409, 정원 마감 시 참석만 409, 한마디 유지·100자 자르기, 같은 사람은 한 줄), 내 일정(참석만·시작 순, `responses` 필터, 탈퇴한 동호회 제외), 번개(비공개 동호회 제외, `days`·`limit`, 정원 찬 일정, 승인 안 된 장소면 동호회 기본 장소). 옮기기 전 코드에서 모두 통과한 것을 확인하고 따로 커밋했다.

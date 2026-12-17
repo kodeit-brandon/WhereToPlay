@@ -600,13 +600,19 @@ describe('동호회 일정 & 참석 투표', () => {
 
     fireEvent.click(await screen.findByRole('link', { name: /새 일정 만들기/ }));
     expect(await screen.findByLabelText('일정 제목 *')).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByLabelText('장소')).toHaveValue('1'));
+    // 기본은 동호회 장소. 장소 목록 전체를 미리 받지 않는다
+    expect(await screen.findByTestId('selected-venue')).toHaveTextContent('잠실 배드민턴 체육관기본 장소');
+    expect(axios.get.mock.calls.some(([u]) => u.endsWith('/api/venues'))).toBe(false);
 
     fireEvent.change(screen.getByLabelText('일정 제목 *'), { target: { value: '송년 번개' } });
     fireEvent.change(screen.getByLabelText('모임 날짜 *'), { target: { value: '2099-12-20' } });
     fireEvent.change(screen.getByLabelText('정원 (명)'), { target: { value: '12' } });
     fireEvent.change(screen.getByLabelText('참가비 (원)'), { target: { value: '10000' } });
-    fireEvent.change(screen.getByLabelText('장소'), { target: { value: '2' } });
+    // '다른 장소 찾기' → 가까운 순 검색 결과에서 고르기
+    fireEvent.click(screen.getByRole('button', { name: '다른 장소 찾기' }));
+    fireEvent.click(await screen.findByRole('radio', { name: /성수 루프탑 풋살장/ }));
+    expect(screen.getByTestId('selected-venue')).toHaveTextContent('성수 루프탑 풋살장');
+    expect(screen.queryByRole('radiogroup', { name: '일정 장소' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '일정 등록하기' }));
 
     await waitFor(() =>
@@ -851,6 +857,53 @@ describe('동호회 만들기', () => {
     fireEvent.click(screen.getByRole('button', { name: /농구/ }));
     expect(screen.queryByRole('radio', { name: /잠실 배드민턴 체육관/ })).not.toBeInTheDocument();
     expect(screen.getByRole('radio', { name: /반포 한강 농구장/ })).toBeInTheDocument();
+  });
+
+  test('장소 목록은 내 동네에서 가까운 순으로 30곳만 받고, 거리를 함께 보여 준다', async () => {
+    axios.get.mockImplementation((url) => {
+      if (url.endsWith('/api/auth/me')) return Promise.resolve({ data: { user: ME } });
+      if (url.endsWith('/api/venues'))
+        return Promise.resolve({
+          data: [{ ...VENUE_LIST[0], distance_km: 1.23 }, { ...VENUE_LIST[1], distance_km: 9.8 }],
+          headers: { 'x-venues-truncated': '1' },
+        });
+      return Promise.reject(new Error(`unexpected GET ${url}`));
+    });
+    renderApp('/clubs/new');
+    expect(await screen.findByRole('radio', { name: /잠실 배드민턴 체육관/ })).toHaveTextContent('1.2km');
+    expect(screen.getByRole('radio', { name: /반포 한강 농구장/ })).toHaveTextContent('9.8km');
+    expect(axios.get).toHaveBeenCalledWith('http://localhost:5001/api/venues', { params: { near: '37.5133,127.1001', limit: 30 } });
+    expect(screen.getByText('송파구 잠실동에서 가까운 순')).toBeInTheDocument();
+    expect(screen.getByText(/가까운 30곳만 보여 드려요/)).toBeInTheDocument();
+  });
+
+  test('검색어와 종목 칩을 서버 검색 조건으로 보낸다', async () => {
+    renderApp('/clubs/new');
+    await screen.findByRole('radio', { name: /잠실 배드민턴 체육관/ });
+
+    fireEvent.change(screen.getByLabelText('장소 검색'), { target: { value: ' 반포 ' } });
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith('http://localhost:5001/api/venues', {
+        params: { near: '37.5133,127.1001', q: '반포', limit: 30 },
+      })
+    );
+    expect(await screen.findByText("'반포' 검색 결과 · 송파구 잠실동에서 가까운 순")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '농구' }));
+    await waitFor(() =>
+      expect(axios.get).toHaveBeenCalledWith('http://localhost:5001/api/venues', {
+        params: { near: '37.5133,127.1001', q: '반포', sport: '농구', limit: 30 },
+      })
+    );
+  });
+
+  test('고른 장소는 검색 결과에서 빠져도 선택된 채로 남는다', async () => {
+    renderApp('/clubs/new');
+    fireEvent.click(await screen.findByRole('radio', { name: /반포 한강 농구장/ }));
+    axios.get.mockImplementation((url) => (url.endsWith('/api/venues') ? Promise.resolve({ data: [] }) : Promise.reject(new Error(url))));
+    fireEvent.change(screen.getByLabelText('장소 검색'), { target: { value: '없는장소' } });
+    expect(await screen.findByText("'없는장소'에 맞는 장소가 없어요. 다른 이름이나 주소로 찾아보세요.")).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /반포 한강 농구장/ })).toHaveAttribute('aria-checked', 'true');
   });
 
   test('서버가 거절하면(중복 이름 등) 안내 문구를 보여준다', async () => {
@@ -1508,6 +1561,8 @@ describe('동호회 운영 CRUD (일정 수정·삭제 / 회원 역할·내보�
       )
     );
     expect(await screen.findByText('일정을 수정했어요 ✏️')).toBeInTheDocument();
+    // 장소 목록 전체를 받지 않고, 일정의 기존 장소를 그대로 보여 줬다
+    expect(axios.get.mock.calls.some(([u]) => u.endsWith('/api/venues'))).toBe(false);
   });
 
   test('회장/일정 관리 운영진: 삭제는 확인창 후 DELETE하고 목록에서 사라진다 (취소하면 아무 일도 없다)', async () => {

@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Lock } from 'lucide-react';
+import { Lock, MapPin } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
 import { FormError, SubmitButton, TextField } from '../components/AuthLayout';
-import { createSchedule, fetchClubSchedules, fetchSchedule, fetchVenues, updateSchedule } from '../api/schedules';
+import { createSchedule, fetchClubSchedules, fetchSchedule, updateSchedule } from '../api/schedules';
 import { errorMessage } from '../api/auth';
 import { useAuth } from '../auth/AuthContext';
 import { toDateInput } from '../utils/datetime';
+import { PinIcon } from '../components/Icons';
+import { SportIconTile } from '../components/SportIcon';
+import VenueSearchPicker from '../components/VenueSearchPicker';
 
 const fieldBox =
   'w-full px-4 py-3 min-h-[52px] rounded-xl bg-white text-[15px] text-gray-900 placeholder-gray-400 border border-gray-200 outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10';
@@ -59,7 +62,8 @@ export default function ScheduleForm() {
   const navigate = useNavigate();
   const { logout } = useAuth();
   const [info, setInfo] = useState(null); // { club, can_manage }
-  const [venues, setVenues] = useState([]);
+  const [venue, setVenue] = useState(null); // 고른 장소 { id, name, sport?, address? }
+  const [picking, setPicking] = useState(false); // 다른 장소 찾기 펼침
   const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -76,17 +80,19 @@ export default function ScheduleForm() {
   });
 
   useEffect(() => {
-    Promise.all([fetchClubSchedules(clubId), fetchVenues(), isEdit ? fetchSchedule(scheduleId) : null])
-      .then(([res, venueList, schedule]) => {
+    // 장소 목록 전체는 받지 않는다. 기본은 동호회 장소(새 일정) 또는 일정의 기존 장소(수정)이고,
+    // 바꾸고 싶을 때만 '다른 장소 찾기'에서 검색한다. (승인 대기 장소도 기존 값이면 그대로 둔다)
+    Promise.all([fetchClubSchedules(clubId), isEdit ? fetchSchedule(scheduleId) : null])
+      .then(([res, schedule]) => {
         setInfo(res);
+        const clubVenue = { id: res.club.venue_id, name: res.club.venue_name, sport: res.club.sport };
         if (schedule) {
-          // 기존 값이 채워진 폼. 일정 장소가 승인 목록에 없으면(승인 대기 장소 등) 선택지에 추가
           const v = schedule.venue;
-          setVenues(v && !venueList.some((x) => x.id === v.id) ? [{ id: v.id, name: v.name, sport: '승인 대기 장소' }, ...venueList] : venueList);
+          setVenue(v ? { ...v, sport: v.id === clubVenue.id ? clubVenue.sport : v.sport } : clubVenue);
           setForm(scheduleToForm(schedule));
           setStarted(schedule.close_reason === 'started');
         } else {
-          setVenues(venueList);
+          setVenue(clubVenue);
           setForm((f) => ({ ...f, venueId: String(res.club.venue_id) }));
         }
       })
@@ -95,6 +101,12 @@ export default function ScheduleForm() {
         else setLoadError(errorMessage(err, '동호회 정보를 불러오지 못했어요.'));
       });
   }, [clubId, scheduleId, isEdit, logout]);
+
+  const pickVenue = (v) => {
+    setVenue(v);
+    setForm((f) => ({ ...f, venueId: String(v.id) }));
+    setPicking(false);
+  };
 
   const onChange = (e) => setForm((f) => ({ ...f, [e.target.name]: e.target.value }));
 
@@ -189,14 +201,43 @@ export default function ScheduleForm() {
             </div>
 
             <div>
-              <Label htmlFor="venueId">장소</Label>
-              <select id="venueId" name="venueId" className={fieldBox} value={form.venueId} onChange={onChange}>
-                {venues.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.name} ({v.sport}){v.id === info.club.venue_id ? ' · 기본 장소' : ''}
-                  </option>
-                ))}
-              </select>
+              <span className="block text-sm font-bold text-gray-700 mb-1.5 pl-1">장소</span>
+              {venue && (
+                <div className="flex items-center gap-3 p-3 rounded-2xl bg-white shadow-card" data-testid="selected-venue">
+                  <SportIconTile name={venue.sport} className="w-12 h-12 rounded-xl" iconClassName="w-6 h-6" />
+                  <span className="flex-1 min-w-0">
+                    <span className="flex items-center gap-1.5">
+                      <span className="font-bold text-gray-900 truncate">{venue.name}</span>
+                      {venue.id === info.club.venue_id && (
+                        <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-brand-50 text-[11px] font-semibold text-brand-600">기본 장소</span>
+                      )}
+                    </span>
+                    {venue.address && (
+                      <span className="flex items-center gap-1 text-xs text-gray-500 truncate">
+                        <PinIcon className="w-3 h-3 shrink-0" />
+                        {venue.address}
+                      </span>
+                    )}
+                  </span>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => setPicking((p) => !p)}
+                aria-expanded={picking}
+                className="mt-2 inline-flex items-center gap-1.5 h-9 px-3 rounded-lg text-sm font-semibold text-brand-600 hover:bg-brand-50 transition-colors"
+              >
+                <MapPin className="w-4 h-4" aria-hidden />
+                {picking ? '장소 찾기 닫기' : '다른 장소 찾기'}
+              </button>
+              {picking && (
+                <VenueSearchPicker
+                  ariaLabel="일정 장소"
+                  selected={venue}
+                  onSelect={pickVenue}
+                  badge={(v) => (v.id === info.club.venue_id ? '기본 장소' : null)}
+                />
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-3">

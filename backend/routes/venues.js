@@ -38,6 +38,25 @@ function parseBounds(raw) {
   return { swLat, swLng, neLat, neLng };
 }
 
+/** 'lat,lng' → { lat, lng } | null (위도 -90~90, 경도 -180~180) */
+function parseNear(raw) {
+  if (typeof raw !== 'string') return null;
+  const parts = raw.split(',').map((x) => x.trim());
+  if (parts.length !== 2 || parts.some((x) => x === '')) return null;
+  const [lat, lng] = parts.map(Number);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  return { lat, lng };
+}
+
+/*
+ * 기준점에서 장소까지의 대략적인 거리(km) SQL 식. 자리표시자 3개: 기준 위도, 기준 경도, 기준 위도.
+ * 위도 1도 ≈ 111.32km, 경도 1도 ≈ 111.32km × cos(위도)로 보는 평면 근사다.
+ * 국내 수십 km 안에서는 하버사인과 차이가 1% 안팎이라 가까운 순 정렬에는 충분하고, PostGIS 없이 된다.
+ */
+const DISTANCE_KM_SQL = `sqrt(power((v.lat - ?::float8) * 111.32, 2)
+                             + power((v.lng - ?::float8) * 111.32 * cos(radians(?::float8)), 2))`;
+
 function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
   const { parseNewVenue, findNearbyVenue, countPendingReports, insertPendingVenue } = venueHelpers;
   const router = express.Router();
@@ -50,10 +69,13 @@ function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
    *   sport=배드민턴          종목 (정확히 일치). 대표 종목이 아니어도 그 종목을 하는 장소면 포함
    *   q=잠실                  검색어 — 장소명·주소·동호회명 중 하나라도 포함되면 매칭
    *   bounds=남서위도,남서경도,북동위도,북동경도   지도에 보이는 영역 안의 장소만 (예: 37.49,127.05,37.53,127.12)
-   *   limit=300               최대 개수 (1~500). bounds 나 q 를 보낼 때 기본 300, 둘 다 없으면 제한 없음(예전 동작)
+   *   near=37.5133,127.1001   이 좌표에서 가까운 순으로 정렬하고 각 장소에 distance_km(대략 거리, 소수 둘째 자리)를 붙인다
+   *                           (동호회 개설·일정 등록의 장소 고르기에서 내 동네 기준으로 쓴다)
+   *   limit=300               최대 개수 (1~500). bounds·q·near 중 하나라도 보낼 때 기본 300, 셋 다 없으면 제한 없음(예전 동작)
    * 개수가 limit 를 넘으면 limit 개만 주고 응답 헤더 X-Venues-Truncated: 1 을 붙인다 (지도를 확대하라고 안내).
    * 로그인 토큰을 보내면 각 동호회의 내 가입 상태(my_status)도 포함된다.
    * 200 → [{ id, name, sport(대표 종목), sports(이 장소의 모든 종목, 대표 종목이 맨 앞), address, lat, lng, phone, description, image_url, club_count,
+   *          distance_km(near 를 보냈을 때만),
    *          clubs: [{ id, name, description, recruit_status, member_count, max_members, is_public, my_status }] }]
    */
   router.get('/', optionalAuth, async (req, res) => {
@@ -69,6 +91,14 @@ function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
       }
       where.push('v.lat BETWEEN ? AND ? AND v.lng BETWEEN ? AND ?');
       params.push(bounds.swLat, bounds.neLat, bounds.swLng, bounds.neLng);
+      limit = DEFAULT_LIST_LIMIT;
+    }
+    let near = null;
+    if (req.query.near !== undefined) {
+      near = parseNear(req.query.near);
+      if (!near) {
+        return res.status(400).json({ error: 'near 는 위도,경도 숫자 2개로 보내 주세요.' });
+      }
       limit = DEFAULT_LIST_LIMIT;
     }
     if (req.query.limit !== undefined) {
@@ -91,18 +121,26 @@ function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
       limit = limit ?? DEFAULT_LIST_LIMIT;
     }
 
+    // near 가 있으면 거리 칸을 더하고 가까운 순(같으면 id 순), 없으면 예전처럼 id 순
+    const distanceParams = near ? [near.lat, near.lng, near.lat] : [];
     const venues = await dbAll(
       `SELECT v.id, v.name, v.sport, ${VENUE_SPORTS_SQL} AS sports, v.address, v.lat, v.lng, v.phone, v.description, v.image_url,
               (SELECT COUNT(*) FROM clubs c WHERE c.venue_id = v.id) AS club_count
+              ${near ? `, ${DISTANCE_KM_SQL} AS distance_km` : ''}
        FROM venues v
        WHERE ${where.join(' AND ')}
-       ORDER BY v.id
+       ORDER BY ${near ? 'distance_km, v.id' : 'v.id'}
        ${limit ? 'LIMIT ?' : ''}`,
-      limit ? [...params, limit + 1] : params
+      [...distanceParams, ...params, ...(limit ? [limit + 1] : [])]
     );
     if (limit && venues.length > limit) {
       venues.length = limit;
       res.set('X-Venues-Truncated', '1');
+    }
+    if (near) {
+      venues.forEach((v) => {
+        v.distance_km = Math.round(Number(v.distance_km) * 100) / 100;
+      });
     }
     if (venues.length === 0) return res.json([]);
 

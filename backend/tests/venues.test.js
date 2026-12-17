@@ -397,3 +397,69 @@ describe('지도 영역 GET /api/venues?bounds=', () => {
     expect(res.headers['x-venues-truncated']).toBeUndefined();
   });
 });
+
+describe('가까운 순 GET /api/venues?near=', () => {
+  // 샘플 장소 좌표는 위 '지도 영역' 테스트 주석 참고. 기준점은 1 잠실 장소 좌표.
+  const get = (qs) => request(app).get(`/api/venues?${qs}`);
+  const JAMSIL = '37.5154,127.0730';
+
+  /** 하버사인 거리(km) — API 의 평면 근사와 비교용 */
+  function haversineKm(a, b) {
+    const rad = (d) => (d * Math.PI) / 180;
+    const h =
+      Math.sin(rad(b.lat - a.lat) / 2) ** 2 +
+      Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
+    return 2 * 6371 * Math.asin(Math.sqrt(h));
+  }
+
+  test('가까운 순으로 정렬하고 distance_km 를 붙인다', async () => {
+    const res = await get(`near=${JAMSIL}`);
+    expect(res.status).toBe(200);
+    // 서울 밖 샘플 장소는 그 뒤에 온다
+    expect(res.body.map((v) => v.id).slice(0, 6)).toEqual([1, 2, 6, 3, 4, 5]);
+    expect(res.body[0].distance_km).toBe(0);
+    const ds = res.body.map((v) => v.distance_km);
+    expect([...ds].sort((a, b) => a - b)).toEqual(ds);
+    // 평면 근사지만 하버사인과 1% 안쪽으로 맞는다
+    for (const v of res.body) {
+      const exact = haversineKm({ lat: 37.5154, lng: 127.073 }, v);
+      expect(Math.abs(v.distance_km - exact)).toBeLessThan(Math.max(0.02, exact * 0.01));
+    }
+    // 동호회 목록·종목 목록도 그대로 붙는다
+    expect(res.body[0].clubs.map((c) => c.name)).toEqual(expect.arrayContaining(['잠실 셔틀콕즈']));
+    expect(res.body[0].sports[0]).toBe(res.body[0].sport);
+  });
+
+  test('near 를 안 보내면 distance_km 가 없다 (예전 응답 그대로)', async () => {
+    const res = await get('bounds=37.4,126.8,37.6,127.2');
+    expect(res.body[0]).not.toHaveProperty('distance_km');
+  });
+
+  test('검색어·종목·limit 와 함께 쓸 수 있다 (장소 고르기 화면)', async () => {
+    const q = await get(`near=${JAMSIL}&q=${encodeURIComponent('풋살')}`);
+    expect(q.body.map((v) => v.id)).toEqual([2, 6]);
+    const sport = await get(`near=37.5636,126.9087&sport=${encodeURIComponent('배드민턴')}`); // 마포 기준
+    expect(sport.body.map((v) => v.id)).toEqual([5, 1]);
+
+    const limited = await get(`near=${JAMSIL}&limit=2`);
+    expect(limited.body.map((v) => v.id)).toEqual([1, 2]);
+    expect(limited.headers['x-venues-truncated']).toBe('1');
+  });
+
+  test('limit 를 안 주면 300곳까지만 준다', async () => {
+    const values = [];
+    for (let i = 0; i < 305; i += 1) values.push(`('근처 테스트 ${i}', '농구', '서울', ${37.6 + i * 0.0001}, 127.2, 'approved')`);
+    await dbRun(`INSERT INTO venues (name, sport, address, lat, lng, status) VALUES ${values.join(',')}`);
+    const res = await get('near=37.6,127.2');
+    expect(res.body).toHaveLength(300);
+    expect(res.headers['x-venues-truncated']).toBe('1');
+    expect(res.body[0].name).toBe('근처 테스트 0');
+  });
+
+  test('잘못된 near 는 400', async () => {
+    for (const qs of ['near=', 'near=37.5', 'near=a,b', 'near=37.5,127,1', 'near=91,127', 'near=37.5,-181']) {
+      const res = await get(qs);
+      expect([qs, res.status]).toEqual([qs, 400]);
+    }
+  });
+});

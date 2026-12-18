@@ -68,7 +68,8 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }) {
 
   /**
    * POST /api/clubs/:clubId/schedules  (인증 + 회장 또는 일정 관리 권한)
-   * Body: { title, start_at, end_at?, venue_id?, capacity?, fee?, rsvp_deadline?, description? }
+   * Body: { title, start_at, end_at?, venue_id?, capacity?, fee?, rsvp_deadline?, description?, guest_slots? }
+   *   - guest_slots: 급구로 받을 비회원 인원(1~99, 정원 이하). 생략·null 이면 급구하지 않는다.
    *   - 날짜는 'YYYY-MM-DDTHH:MM' (input[type=datetime-local] 형식) 또는 'YYYY-MM-DD HH:MM'
    *   - venue_id 생략 시 동호회 기본 장소
    * 201 → { message, schedule }
@@ -79,12 +80,13 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }) {
 
     const parsed = await validateScheduleInput(req.body, ctx.club);
     if (parsed.error) return res.status(400).json({ error: parsed.error });
-    const { title, description, startAt, endAt, capacity, fee, deadline, venueId: finalVenueId } = parsed.data;
+    const { title, description, startAt, endAt, capacity, fee, deadline, venueId: finalVenueId, guestSlots } = parsed.data;
 
     const { lastID } = await dbRun(
-      `INSERT INTO schedules (club_id, venue_id, created_by, title, description, start_at, end_at, capacity, fee, rsvp_deadline)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [ctx.club.id, finalVenueId, req.user.id, title, description, startAt, endAt, capacity, fee, deadline]
+      `INSERT INTO schedules (club_id, venue_id, created_by, title, description, start_at, end_at, capacity, fee,
+                              rsvp_deadline, guest_slots)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [ctx.club.id, finalVenueId, req.user.id, title, description, startAt, endAt, capacity, fee, deadline, guestSlots]
     );
     const schedule = await getScheduleDetail(lastID, req.user.id);
     return res.status(201).json({ message: '새 일정이 등록되었습니다.', schedule });
@@ -112,7 +114,7 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }) {
    * POST /api/schedules/:scheduleId/rsvp  (인증 + 해당 동호회 승인 회원)
    * Body: { response: 'attend' | 'absent' | 'maybe', comment? }
    * 처음이면 투표, 이미 했으면 수정(덮어쓰기). 모임 시작·투표 마감 후에는 불가.
-   * 정원이 찼으면 '참석'만 막고 불참/미정 변경은 허용.
+   * 정원이 찼으면 '참석'만 막고 불참/미정 변경은 허용. 정원은 회원 참석 + 급구로 확정된 비회원을 합쳐 센다.
    * 200 → { message, schedule: { ...일정, attendees } }
    */
   router.post('/schedules/:scheduleId/rsvp', authMiddleware, async (req, res) => {
@@ -149,12 +151,13 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }) {
        WHERE ?::text <> 'attend'
           OR (SELECT capacity FROM schedules WHERE id = ?) IS NULL
           OR (SELECT COUNT(*) FROM rsvps WHERE schedule_id = ? AND response = 'attend' AND user_id <> ?)
+             + (SELECT COUNT(*) FROM schedule_guests WHERE schedule_id = ? AND status = 'approved')
              < (SELECT capacity FROM schedules WHERE id = ?)
        ON CONFLICT (schedule_id, user_id) DO UPDATE SET
          response = excluded.response,
          comment = COALESCE(excluded.comment, rsvps.comment),
          updated_at = (now() AT TIME ZONE 'UTC')`,
-      [scheduleId, req.user.id, response, comment, response, scheduleId, scheduleId, req.user.id, scheduleId]
+      [scheduleId, req.user.id, response, comment, response, scheduleId, scheduleId, req.user.id, scheduleId, scheduleId]
     );
     if (changes === 0) {
       return res.status(409).json({ error: '참석 정원이 마감되었습니다. 불참 또는 미정으로만 응답할 수 있어요.' });
@@ -169,7 +172,8 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }) {
     const scheduleId = idParamPlain(scheduleIdRaw);
     if (!scheduleId) return { status: 400, error: '잘못된 일정 ID입니다.' };
     const schedule = await dbGet(
-      "SELECT id, club_id, title, (start_at <= LOCALTIMESTAMP(0))::int AS is_started FROM schedules WHERE id = ?",
+      `SELECT id, club_id, title, capacity, guest_slots, (start_at <= LOCALTIMESTAMP(0))::int AS is_started
+       FROM schedules WHERE id = ?`,
       [scheduleId]
     );
     if (!schedule) return { status: 404, error: '일정을 찾을 수 없습니다.' };
@@ -180,8 +184,10 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }) {
 
   /**
    * PUT /api/schedules/:scheduleId  (회장 또는 일정 관리 권한)
-   * Body: 일정 생성과 동일 { title, start_at, end_at?, venue_id?, capacity?, fee?, rsvp_deadline?, description? }
-   * 이미 시작한 일정은 수정 불가. 정원은 현재 참석 인원보다 적게 줄일 수 없다.
+   * Body: 일정 생성과 동일 { title, start_at, end_at?, venue_id?, capacity?, fee?, rsvp_deadline?, description?, guest_slots? }
+   * 이미 시작한 일정은 수정 불가. 정원은 현재 참석 인원(회원 + 확정된 급구 참가자)보다 적게 줄일 수 없다.
+   * guest_slots 키가 없으면 급구 인원은 그대로 둔다(예전 화면 호환). null 이면 급구를 끈다(이미 확정된 참가자는 남는다).
+   * 급구 인원은 이미 확정된 급구 참가자 수보다 적게 줄일 수 없다.
    * 200 → { message, schedule }
    */
   router.put('/schedules/:scheduleId', authMiddleware, async (req, res) => {
@@ -193,32 +199,43 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }) {
     if (parsed.error) return res.status(400).json({ error: parsed.error });
     const d = parsed.data;
 
-    if (d.capacity != null) {
-      const { cnt } = await dbGet("SELECT COUNT(*) AS cnt FROM rsvps WHERE schedule_id = ? AND response = 'attend'", [
-        ctx.schedule.id,
-      ]);
-      if (d.capacity < cnt) {
-        return res.status(400).json({ error: `이미 ${cnt}명이 참석으로 투표했어요. 정원을 ${cnt}명 이상으로 설정해 주세요.` });
-      }
+    const guestSlots = d.guestSlotsGiven ? d.guestSlots : ctx.schedule.guest_slots;
+    if (guestSlots != null && d.capacity != null && guestSlots > d.capacity) {
+      return res.status(400).json({ error: '급구 인원은 정원보다 많을 수 없습니다.' });
+    }
+
+    const { cnt, guests } = await dbGet(
+      `SELECT (SELECT COUNT(*) FROM rsvps WHERE schedule_id = ? AND response = 'attend') AS cnt,
+              (SELECT COUNT(*) FROM schedule_guests WHERE schedule_id = ? AND status = 'approved') AS guests`,
+      [ctx.schedule.id, ctx.schedule.id]
+    );
+    if (d.capacity != null && d.capacity < cnt + guests) {
+      const total = cnt + guests;
+      const who = guests > 0 ? `회원 ${cnt}명과 급구 참가자 ${guests}명이` : `${cnt}명이`;
+      return res.status(400).json({ error: `이미 ${who} 참석해요. 정원을 ${total}명 이상으로 설정해 주세요.` });
+    }
+    if (guestSlots != null && guestSlots < guests) {
+      return res.status(400).json({ error: `급구로 이미 ${guests}명이 확정됐어요. 급구 인원을 ${guests}명 이상으로 설정해 주세요.` });
     }
 
     await dbRun(
       `UPDATE schedules SET title = ?, description = ?, start_at = ?, end_at = ?, venue_id = ?,
-                            capacity = ?, fee = ?, rsvp_deadline = ?
+                            capacity = ?, fee = ?, rsvp_deadline = ?, guest_slots = ?
        WHERE id = ?`,
-      [d.title, d.description, d.startAt, d.endAt, d.venueId, d.capacity, d.fee, d.deadline, ctx.schedule.id]
+      [d.title, d.description, d.startAt, d.endAt, d.venueId, d.capacity, d.fee, d.deadline, guestSlots, ctx.schedule.id]
     );
     return res.json({ message: '일정을 수정했습니다.', schedule: await getScheduleDetail(ctx.schedule.id, req.user.id) });
   });
 
   /**
-   * DELETE /api/schedules/:scheduleId  (회장 또는 일정 관리 권한) — 참석 투표(rsvps)도 함께 삭제
+   * DELETE /api/schedules/:scheduleId  (회장 또는 일정 관리 권한) — 참석 투표(rsvps)·급구 신청도 함께 삭제
    */
   router.delete('/schedules/:scheduleId', authMiddleware, async (req, res) => {
     const ctx = await getScheduleManageContext(req.params.scheduleId, req.user.id);
     if (ctx.error) return res.status(ctx.status).json({ error: ctx.error });
     // FK CASCADE 가 꺼져 있어도 남지 않도록 명시적으로 지운다
     await dbRun('DELETE FROM rsvps WHERE schedule_id = ?', [ctx.schedule.id]);
+    await dbRun('DELETE FROM schedule_guests WHERE schedule_id = ?', [ctx.schedule.id]);
     await dbRun('DELETE FROM schedules WHERE id = ?', [ctx.schedule.id]);
     return res.json({ message: `'${ctx.schedule.title}' 일정을 삭제했습니다.` });
   });

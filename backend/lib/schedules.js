@@ -32,13 +32,15 @@ function normalizeDateTime(value) {
 
 const SCHEDULE_SELECT = `
   SELECT s.id, s.club_id, s.title, s.description, s.start_at, s.end_at, s.capacity, s.fee,
-         s.rsvp_deadline, s.created_at,
+         s.rsvp_deadline, s.created_at, s.guest_slots,
          v.id AS venue_id, v.name AS venue_name, v.address AS venue_address,
          u.id AS creator_id, u.nickname AS creator_nickname,
          COALESCE(SUM((r.response = 'attend')::int), 0) AS attend_count,
          COALESCE(SUM((r.response = 'maybe')::int), 0)  AS maybe_count,
          COALESCE(SUM((r.response = 'absent')::int), 0) AS absent_count,
          (SELECT me.response FROM rsvps me WHERE me.schedule_id = s.id AND me.user_id = ?) AS my_response,
+         (SELECT COUNT(*) FROM schedule_guests g WHERE g.schedule_id = s.id AND g.status = 'approved') AS guest_count,
+         (SELECT COUNT(*) FROM schedule_guests g WHERE g.schedule_id = s.id AND g.status = 'pending')  AS guest_pending_count,
          (s.start_at <= LOCALTIMESTAMP(0))::int AS is_started,
          (s.rsvp_deadline IS NOT NULL AND s.rsvp_deadline <= LOCALTIMESTAMP(0))::int AS is_deadline_passed
   FROM schedules s
@@ -47,7 +49,9 @@ const SCHEDULE_SELECT = `
   LEFT JOIN rsvps r ON r.schedule_id = s.id`;
 
 function scheduleDto(s) {
-  const isFull = s.capacity != null && s.attend_count >= s.capacity;
+  // 정원은 회원 참석 + 급구로 확정된 비회원을 합쳐서 센다
+  const guestCount = s.guest_count ?? 0;
+  const isFull = s.capacity != null && s.attend_count + guestCount >= s.capacity;
   const voteClosed = s.is_started === 1 || s.is_deadline_passed === 1;
   let closeReason = null;
   if (s.is_started === 1) closeReason = 'started';
@@ -66,6 +70,14 @@ function scheduleDto(s) {
     fee: s.fee,
     rsvp_deadline: s.rsvp_deadline,
     counts: { attend: s.attend_count, maybe: s.maybe_count, absent: s.absent_count },
+    // 급구(비회원 모집). slots: 모집 인원(null = 급구하지 않음), approved: 확정, pending: 승인 대기,
+    // open: 지금 신청을 받을 수 있는지
+    guest: {
+      slots: s.guest_slots ?? null,
+      approved: guestCount,
+      pending: s.guest_pending_count ?? 0,
+      open: s.guest_slots != null && !voteClosed && guestCount < s.guest_slots && !isFull,
+    },
     my_response: s.my_response ?? null,
     is_closed: closeReason !== null, // 시작됨 / 투표 마감 / 정원 마감
     close_reason: closeReason, // 'started' | 'deadline' | 'full' | null
@@ -91,12 +103,23 @@ function createScheduleHelpers({ dbGet, dbAll }) {
       people
         .filter((p) => p.response === resp)
         .map((p) => ({ user_id: p.user_id, nickname: p.nickname, profile_image: p.profile_image, comment: p.comment }));
-    return { ...scheduleDto(row), attendees: { attend: pick('attend'), maybe: pick('maybe'), absent: pick('absent') } };
+    // 급구로 참여가 확정된 비회원 (닉네임만, 신청 한마디는 운영진 목록에서만 본다)
+    const guests = await dbAll(
+      `SELECT g.user_id, u.nickname, u.profile_image
+       FROM schedule_guests g JOIN users u ON u.id = g.user_id
+       WHERE g.schedule_id = ? AND g.status = 'approved' ORDER BY g.updated_at, g.id`,
+      [scheduleId]
+    );
+    return {
+      ...scheduleDto(row),
+      attendees: { attend: pick('attend'), maybe: pick('maybe'), absent: pick('absent'), guests },
+    };
   }
 
   /**
    * 일정 입력값 검증 (생성·수정 공용)
-   * 반환: { data: { title, description, startAt, endAt, capacity, fee, deadline, venueId } } | { error }
+   * 반환: { data: { title, description, startAt, endAt, capacity, fee, deadline, venueId, guestSlots, guestSlotsGiven } }
+   *     | { error }
    */
   async function validateScheduleInput(raw, club) {
     const b = raw || {};
@@ -108,6 +131,9 @@ function createScheduleHelpers({ dbGet, dbAll }) {
     const capacity = optionalInt(b.capacity, 1, 999);
     const fee = optionalInt(b.fee, 0, 1000000);
     const venueId = optionalInt(b.venue_id, 1, Number.MAX_SAFE_INTEGER);
+    // 급구 인원: 키가 없으면 '주지 않음'(수정할 때 기존 값 유지), null·'' 이면 급구 끄기
+    const guestSlotsGiven = Object.prototype.hasOwnProperty.call(b, 'guest_slots');
+    const guestSlots = guestSlotsGiven ? optionalInt(b.guest_slots, 1, 99) : null;
     const now = nowLocal();
 
     if (!title || title.length > 50) return { error: '일정 제목은 1~50자로 입력해 주세요.' };
@@ -123,6 +149,10 @@ function createScheduleHelpers({ dbGet, dbAll }) {
     if (capacity === undefined) return { error: '정원은 1~999 사이의 숫자로 입력해 주세요.' };
     if (fee === undefined) return { error: '참가비는 0~1,000,000원 사이로 입력해 주세요.' };
     if (venueId === undefined) return { error: '잘못된 장소입니다.' };
+    if (guestSlots === undefined) return { error: '급구 인원은 1~99명 사이로 입력해 주세요.' };
+    if (guestSlots != null && capacity != null && guestSlots > capacity) {
+      return { error: '급구 인원은 정원보다 많을 수 없습니다.' };
+    }
 
     const finalVenueId = venueId ?? club.venue_id;
     // 승인된 장소이거나, 승인 대기 중이라도 이 동호회의 주 활동 장소면 허용
@@ -132,7 +162,20 @@ function createScheduleHelpers({ dbGet, dbAll }) {
     ]);
     if (!venue) return { error: '존재하지 않는 장소입니다.' };
 
-    return { data: { title, description, startAt, endAt, capacity, fee: fee ?? 0, deadline, venueId: finalVenueId } };
+    return {
+      data: {
+        title,
+        description,
+        startAt,
+        endAt,
+        capacity,
+        fee: fee ?? 0,
+        deadline,
+        venueId: finalVenueId,
+        guestSlots,
+        guestSlotsGiven,
+      },
+    };
   }
 
   return { getScheduleDetail, validateScheduleInput };

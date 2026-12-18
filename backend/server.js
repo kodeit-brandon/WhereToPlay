@@ -15,6 +15,7 @@ const createVenuesRouter = require('./routes/venues');
 const { createSignToken } = require('./lib/users');
 const { createVenueHelpers, MAX_PENDING_REPORTS } = require('./lib/venues');
 const createSchedulesRouter = require('./routes/schedules');
+const createScheduleGuestsRouter = require('./routes/scheduleGuests');
 const { pendingMigrations } = require('./lib/migrate');
 const {
   createClubAuth,
@@ -347,6 +348,8 @@ app.get('/api/me/clubs', authMiddleware, async (req, res) => {
 /* ------------------------------------------------------------------ */
 
 app.use('/api', createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }));
+// 동호회 급구: 비회원 참여 신청·운영진 승인 (routes/scheduleGuests.js)
+app.use('/api', createScheduleGuestsRouter({ dbGet, dbAll, dbRun, clubAuth }));
 
 /* ------------------------------------------------------------------ */
 /* 동호회 단체 채팅 — 승인된 회원 전용 (REST: 이전 기록 / Socket.io: 실시간) */
@@ -788,6 +791,7 @@ app.delete('/api/clubs/:clubId', authMiddleware, async (req, res) => {
   // FK CASCADE 에만 기대지 않고 자식 테이블부터 명시적으로 지운다
   await dbTransaction([
     { sql: 'DELETE FROM rsvps WHERE schedule_id IN (SELECT id FROM schedules WHERE club_id = ?)', params: [id] },
+    { sql: 'DELETE FROM schedule_guests WHERE schedule_id IN (SELECT id FROM schedules WHERE club_id = ?)', params: [id] },
     { sql: 'DELETE FROM schedules WHERE club_id = ?', params: [id] },
     { sql: 'DELETE FROM ledgers WHERE club_id = ?', params: [id] },
     { sql: "DELETE FROM messages WHERE room_id IN (SELECT id FROM chat_rooms WHERE type = 'club' AND club_id = ?)", params: [id] },

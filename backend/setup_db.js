@@ -24,7 +24,7 @@ const log = (...args) => {
 
 // 앱이 쓰는 테이블 (지울 때 순서는 CASCADE 로 처리)
 const TABLES = [
-  'messages', 'chat_rooms', 'ledgers', 'rsvps', 'schedules', 'club_members', 'club_roles',
+  'messages', 'chat_rooms', 'ledgers', 'schedule_guests', 'rsvps', 'schedules', 'club_members', 'club_roles',
   'clubs', 'venue_sports', 'venues', 'sports', 'users', 'schema_migrations',
 ];
 // 마이그레이션이 만드는 함수 (표를 지워도 남으므로 따로 지운다)

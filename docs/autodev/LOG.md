@@ -2,6 +2,22 @@
 
 최신 기록이 맨 위에 온다. 작업 규칙은 `RULES.md`를 본다.
 
+## 2026-12-19
+- 한 일: 동호회 급구 2차. 비회원이 급구 일정을 찾고 참여를 신청·취소하는 곳을 만들었다. 운영진 화면은 아직 없다.
+  - 백엔드 `GET /api/meetups`: 모든 일정에 `guest: { slots, approved, open }` 를 더했다. `guest=1` 이면 급구 중인 일정만 주고, 비공개 동호회의 급구 일정도 넣는다(1차 기본값 4번을 따랐다). 인원이 찬 급구도 `open=false` 로 남긴다. 기본 목록(공개 동호회만)은 그대로다.
+  - `attend_count` 는 이제 회원 참석 + 확정된 급구 참가자를 합친 참가 인원이고, `is_closed` 도 이 합으로 정원을 본다(일정 API 의 정원 계산과 같은 기준).
+  - 프론트엔드 홈: 카테고리 '게스트 모집'(전에는 아무 동작이 없었다)을 누르면 장소 목록 대신 2주 안의 급구 일정 목록(`components/GuestScheduleList.js`)을 보여 준다. 신청할 수 있는 급구를 먼저, 그 안에서 가까운 순. 카드에 '급구 N자리'·'급구 마감'.
+  - 번개 카드: 급구 일정에는 '급구' 표시가 붙고, 누르면 급구 안내 화면으로 간다(급구가 아닌 일정은 예전처럼 장소 화면).
+  - `pages/GuestApply.js`(신규, `/schedules/:scheduleId/guest`, 로그인 필요): 일정 안내(동호회·시간·장소·참가비·게스트 확정 인원·전체 인원), 한마디(100자)와 함께 참여 신청, 승인 대기·확정 상태에서 취소, 거절·마감 안내, 회원이면 동호회로 안내, 급구가 아니면 홈 링크. `api/scheduleGuests.js`(신규).
+- 이유: 직전 회차의 "다음 할 일"이자 로드맵 1단계에서 아직 안 끝난 첫 항목. 3차(운영진 화면)가 남아 체크박스는 아직 `[ ]`.
+- 변경 파일: backend/routes/schedules.js, backend/tests/scheduleGuests.test.js, frontend/src/api/meetups.js, frontend/src/api/scheduleGuests.js(신규), frontend/src/utils/meetups.js·meetups.test.js, frontend/src/components/MeetupCarousel.js, frontend/src/components/GuestScheduleList.js(신규), frontend/src/pages/GuestApply.js(신규), frontend/src/pages/Home.js, frontend/src/App.js, frontend/src/App.test.js
+- 테스트: 통과 — 백엔드 365개(신규 3), 프론트엔드 142개(신규 10). 프론트엔드 빌드(`CI=true npm run build`)도 경고 없이 통과.
+- 다음 할 일: 급구 3차 — 운영진 화면. 일정 등록·수정 화면에 급구 인원 칸(`guest_slots`, 끄기 포함), 일정 상세(ScheduleSheet)에 급구 현황과 신청 목록 승인·거절(`GET/PUT …/guest-applications`), 회원 일정 상세에 확정된 게스트 닉네임. 그다음 내 일정(`/api/users/me/schedules`)에 확정된 급구 일정을 넣으면 체크박스를 `[x]` 로 바꿀 수 있다.
+- 결정 필요: 새로 생긴 것 없음. 1차에서 둔 급구 기본 규칙 4가지 확인은 아직 남아 있다(틱틱에 이미 있음).
+- 제안:
+  - 급구 안내 화면은 로그인해야 볼 수 있다(API 가 로그인 필요). 비로그인 사용자도 안내는 보고 신청할 때만 로그인하게 하면 처음 온 사람이 덜 막힌다. `/api/meetups` 처럼 비로그인 안내 API 를 따로 두는 방식이 쉽다.
+  - 내가 신청한 급구를 모아 볼 곳이 아직 없다. 마이페이지의 '다가오는 내 일정'에 승인 대기·확정 급구를 함께 보여 주면 좋겠다.
+
 ## 2026-12-18
 - 한 일: 동호회 급구 1차(서버). 운영진이 일정에 급구 인원을 정하면 비회원이 참여를 신청하고 운영진이 승인·거절한다. 화면은 아직 없다.
   - `backend/migrations/003_schedule_guests.sql`(신규): `schedules.guest_slots`(급구 인원 1~99, NULL 이면 급구 아님), `schedule_guests`(신청: pending·approved·rejected·cancelled, 한마디, 처리한 운영진). 한 사람은 한 일정에 신청 하나.

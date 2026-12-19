@@ -203,6 +203,177 @@ describe('홈 번개 모임 (공개 동호회의 다가오는 일정)', () => {
   });
 });
 
+describe('동호회 급구: 게스트 모집 목록과 참여 신청 (급구 2차)', () => {
+  // 기본 동네(잠실) 기준: 잠실이 가깝고 성수가 멀다
+  const GUEST_MEETUPS = [
+    {
+      id: 21, title: '토요 복식 게스트', start_at: '2099-12-12 09:00:00', end_at: null,
+      capacity: 12, fee: 5000, attend_count: 8, is_closed: false, guest: { slots: 2, approved: 2, open: false },
+      sport: '배드민턴', lat: 37.5154, lng: 127.073, club: { id: 1, name: '잠실 셔틀콕즈' },
+      venue: { id: 1, name: '잠실 배드민턴 체육관', address: '서울 송파구' }, club_venue_id: 1,
+    },
+    {
+      id: 22, title: '수요 풋살 용병', start_at: '2099-12-09 20:00:00', end_at: null,
+      capacity: 12, fee: 10000, attend_count: 9, is_closed: false, guest: { slots: 3, approved: 1, open: true },
+      sport: '풋살', lat: 37.5445, lng: 127.0557, club: { id: 2, name: '성수 FC' },
+      venue: { id: 2, name: '성수 루프탑 풋살장', address: '서울 성동구' }, club_venue_id: 2,
+    },
+  ];
+
+  const GUEST_INFO = {
+    schedule: {
+      id: 22, title: '수요 풋살 용병', start_at: '2099-12-09 20:00:00', end_at: '2099-12-09 22:00:00',
+      fee: 10000, capacity: 12, guest_slots: 3, guest_count: 1, attend_count: 8, guest_open: true, closed_reason: null,
+      sport: '풋살', club: { id: 2, name: '성수 FC' }, venue: { id: 2, name: '성수 루프탑 풋살장', address: '서울 성동구' },
+    },
+    is_member: false,
+    my_application: null,
+  };
+
+  function mockGuestApi({ guestInfo = GUEST_INFO, meetups = [], guestMeetups = GUEST_MEETUPS } = {}) {
+    let info = guestInfo;
+    axios.get.mockImplementation((url) => {
+      if (url.endsWith('/api/auth/me')) return Promise.resolve({ data: { user: ME } });
+      if (url.includes('/api/meetups')) {
+        return Promise.resolve({ data: { meetups: url.includes('guest=1') ? guestMeetups : meetups } });
+      }
+      if (url.endsWith('/api/schedules/22/guest')) {
+        return info instanceof Error ? Promise.reject(info) : Promise.resolve({ data: info });
+      }
+      return Promise.resolve({ data: url.endsWith('/clubs') ? CLUBS_RESPONSE : VENUES });
+    });
+    return { setInfo: (next) => (info = next) };
+  }
+
+  test('홈 번개 카드의 급구 일정은 급구 표시가 있고, 누르면 급구 안내 화면으로 간다', async () => {
+    localStorage.setItem('wtp.token', FAKE_TOKEN);
+    mockGuestApi({ meetups: [GUEST_MEETUPS[1]] });
+    renderApp();
+    const card = await screen.findByRole('heading', { name: '수요 풋살 용병' });
+    expect(within(card.closest('a')).getByText('급구')).toBeInTheDocument();
+    fireEvent.click(card);
+    expect(await screen.findByRole('button', { name: '참여 신청하기' })).toBeInTheDocument();
+    expect(axios.get).toHaveBeenCalledWith('http://localhost:5001/api/schedules/22/guest', {
+      headers: { Authorization: `Bearer ${FAKE_TOKEN}` },
+    });
+  });
+
+  test("'게스트 모집'을 누르면 급구 일정을 신청 가능한 것 먼저 보여 준다", async () => {
+    mockGuestApi();
+    renderApp();
+    await screen.findByRole('heading', { name: '잠실 배드민턴 체육관' });
+    fireEvent.click(screen.getByRole('button', { name: '게스트 모집' }));
+    expect(await screen.findByText('게스트 모집 중인 일정')).toBeInTheDocument();
+    expect(axios.get).toHaveBeenCalledWith('http://localhost:5001/api/meetups?days=14&limit=50&guest=1');
+    const open = await screen.findByRole('heading', { name: '수요 풋살 용병' });
+    const closed = screen.getByRole('heading', { name: '토요 복식 게스트' });
+    // 성수(멂)라도 신청할 수 있는 급구가 잠실(가까움)의 마감된 급구보다 먼저
+    expect(open.compareDocumentPosition(closed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText('급구 2자리')).toBeInTheDocument();
+    expect(screen.getByText('급구 마감')).toBeInTheDocument();
+    // 장소 목록 대신 급구 목록
+    expect(screen.queryByText('게스트 모집 장소')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '전체 보기' }));
+    expect(await screen.findByText('내 주변 운동 장소')).toBeInTheDocument();
+  });
+
+  test('급구 일정이 없으면 안내 문구를 보여 준다', async () => {
+    mockGuestApi({ guestMeetups: [] });
+    renderApp();
+    fireEvent.click(screen.getByRole('button', { name: '게스트 모집' }));
+    expect(await screen.findByText('2주 안에 게스트를 구하는 일정이 아직 없어요.')).toBeInTheDocument();
+  });
+
+  test('로그인하지 않으면 급구 안내 화면 대신 로그인 화면으로 간다', async () => {
+    mockGuestApi();
+    renderApp('/schedules/22/guest');
+    expect(await screen.findByRole('button', { name: '로그인' })).toBeInTheDocument();
+  });
+
+  test('비회원은 한마디와 함께 신청하고, 승인 대기 상태에서 신청을 취소할 수 있다', async () => {
+    localStorage.setItem('wtp.token', FAKE_TOKEN);
+    const api = mockGuestApi();
+    renderApp('/schedules/22/guest');
+    expect(await screen.findByRole('heading', { name: '수요 풋살 용병' })).toBeInTheDocument();
+    expect(screen.getByText('성수 FC')).toBeInTheDocument();
+    expect(screen.getByText('참가비 10,000원')).toBeInTheDocument();
+    expect(screen.getByText(/게스트 1 \/ 3명 확정/)).toBeInTheDocument();
+    expect(screen.getByText(/전체 9 \/ 12명/)).toBeInTheDocument();
+
+    const pending = { id: 5, status: 'pending', message: '구력 2년', created_at: '', updated_at: '' };
+    axios.post.mockImplementationOnce(() => {
+      api.setInfo({ ...GUEST_INFO, my_application: pending });
+      return Promise.resolve({ data: { message: '참여를 신청했어요. 운영진이 확인하면 확정돼요.', application: pending } });
+    });
+    fireEvent.change(screen.getByLabelText('운영진에게 한마디 (선택)'), { target: { value: '구력 2년' } });
+    fireEvent.click(screen.getByRole('button', { name: '참여 신청하기' }));
+    expect(await screen.findByText('승인 대기 중')).toBeInTheDocument();
+    expect(axios.post).toHaveBeenCalledWith(
+      'http://localhost:5001/api/schedules/22/guest-applications',
+      { message: '구력 2년' },
+      { headers: { Authorization: `Bearer ${FAKE_TOKEN}` } }
+    );
+    expect(screen.getByText('참여를 신청했어요. 운영진이 확인하면 확정돼요.')).toBeInTheDocument();
+    expect(screen.getByText('내 한마디: 구력 2년')).toBeInTheDocument();
+
+    axios.delete.mockImplementationOnce(() => {
+      api.setInfo({ ...GUEST_INFO, my_application: { ...pending, status: 'cancelled' } });
+      return Promise.resolve({ data: { message: '참여 신청을 취소했어요.' } });
+    });
+    fireEvent.click(screen.getByRole('button', { name: '신청 취소' }));
+    expect(await screen.findByRole('button', { name: '참여 신청하기' })).toBeInTheDocument();
+    expect(axios.delete).toHaveBeenCalledWith('http://localhost:5001/api/schedules/22/guest-applications/me', {
+      headers: { Authorization: `Bearer ${FAKE_TOKEN}` },
+    });
+  });
+
+  test('신청이 실패하면 서버 메시지를 보여 준다', async () => {
+    localStorage.setItem('wtp.token', FAKE_TOKEN);
+    mockGuestApi();
+    renderApp('/schedules/22/guest');
+    axios.post.mockRejectedValueOnce({ response: { status: 409, data: { error: '급구 인원이 모두 찼어요.' } } });
+    fireEvent.click(await screen.findByRole('button', { name: '참여 신청하기' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('급구 인원이 모두 찼어요.');
+  });
+
+  test('확정·거절·회원·마감 상태를 각각 안내한다', async () => {
+    localStorage.setItem('wtp.token', FAKE_TOKEN);
+    const api = mockGuestApi({
+      guestInfo: { ...GUEST_INFO, my_application: { id: 5, status: 'approved', message: null } },
+    });
+    const { unmount } = renderApp('/schedules/22/guest');
+    expect(await screen.findByText('참여 확정')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '참여 취소' })).toBeInTheDocument();
+    unmount();
+
+    api.setInfo({ ...GUEST_INFO, my_application: { id: 5, status: 'rejected', message: null } });
+    const second = renderApp('/schedules/22/guest');
+    expect(await screen.findByText('신청 거절')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '참여 신청하기' })).not.toBeInTheDocument();
+    second.unmount();
+
+    api.setInfo({ ...GUEST_INFO, is_member: true });
+    const third = renderApp('/schedules/22/guest');
+    expect(await screen.findByText('이 동호회 회원이에요. 동호회 일정에서 참석 투표를 해 주세요.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '동호회로 가기 ›' })).toHaveAttribute('href', '/clubs/2');
+    third.unmount();
+
+    api.setInfo({ ...GUEST_INFO, schedule: { ...GUEST_INFO.schedule, guest_open: false, closed_reason: '급구 인원이 모두 찼어요.' } });
+    renderApp('/schedules/22/guest');
+    expect(await screen.findByText('급구 인원이 모두 찼어요.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '참여 신청하기' })).not.toBeInTheDocument();
+  });
+
+  test('급구가 아닌 일정이면 안내와 홈 링크를 보여 준다', async () => {
+    localStorage.setItem('wtp.token', FAKE_TOKEN);
+    mockGuestApi({ guestInfo: Object.assign(new Error('404'), { response: { status: 404, data: { error: 'x' } } }) });
+    renderApp('/schedules/22/guest');
+    expect(await screen.findByText('지금 게스트를 구하는 일정이 아니에요.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '홈으로 가기 ›' })).toBeInTheDocument();
+  });
+});
+
 test('동호회 카드에 상태 뱃지, 회원 수, 실력, 활동 시간, 버튼을 보여준다', async () => {
   renderApp('/venues/1');
   expect(await screen.findByText('신규 모집중')).toBeInTheDocument();

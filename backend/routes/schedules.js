@@ -7,7 +7,7 @@
  *   PUT    /api/schedules/:scheduleId       일정 수정 (회장·일정 관리 권한)
  *   DELETE /api/schedules/:scheduleId       일정 삭제 (회장·일정 관리 권한)
  *   GET    /api/users/me/schedules          내 일정 모아보기
- *   GET    /api/meetups                     번개 모임 카드 (로그인 불필요)
+ *   GET    /api/meetups                     번개 모임 카드·급구 목록 (로그인 불필요)
  *
  * server.js 에서 분리했다(동작은 그대로). 주소가 여러 갈래라 '/api' 에 붙인다.
  *
@@ -241,14 +241,19 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }) {
   });
 
   /**
-   * GET /api/meetups?days=7&limit=20  (로그인 불필요 — 홈 화면 번개 모임 카드용)
-   * 공개 동호회(is_public=1, 승인된 장소 소속)의 다가오는 일정, 시작 시각 가까운 순.
+   * GET /api/meetups?days=7&limit=20[&guest=1]  (로그인 불필요 — 홈 화면 번개 모임 카드·게스트 모집 목록용)
+   * 다가오는 일정, 시작 시각 가까운 순.
+   *   기본:    공개 동호회(is_public=1, 승인된 장소 소속)의 일정
+   *   guest=1: 급구 중인 일정(guest_slots 가 있는 일정)만. 운영진이 급구를 켠 일정이므로 비공개 동호회 일정도 넣는다
+   *            (2026-12-18 기본값: 비공개 동호회도 급구 안내는 비회원에게 보인다). 인원이 찬 급구도 guest.open=false 로 넣는다.
    *   days:  지금부터 며칠 안의 일정까지 (1~30, 기본 7)
    *   limit: 최대 개수 (1~50, 기본 20)
    * 비회원에게도 보이므로 일정 설명·참석자 명단은 내보내지 않는다 (제목·시간·장소·인원만).
    * 거리순 정렬은 사용자의 동네 좌표를 아는 프론트엔드가 lat/lng 로 한다.
+   * attend_count 는 회원 참석 + 급구로 확정된 비회원을 합친 참가 인원이다 (정원 계산과 같은 기준).
    * 200 → { meetups: [{ id, title, start_at, end_at, capacity, fee, attend_count, is_closed,
-   *                     sport, lat, lng, club: { id, name }, venue: { id, name, address }, club_venue_id }] }
+   *                     guest: { slots, approved, open }, sport, lat, lng,
+   *                     club: { id, name }, venue: { id, name, address }, club_venue_id }] }
    */
   router.get('/meetups', async (req, res) => {
     const clampInt = (v, min, max, dflt) => {
@@ -257,10 +262,12 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }) {
     };
     const days = clampInt(req.query.days, 1, 30, 7);
     const limit = clampInt(req.query.limit, 1, 50, 20);
+    const guestOnly = req.query.guest === '1' || req.query.guest === 'true';
+    const scopeWhere = guestOnly ? 's.guest_slots IS NOT NULL' : 'c.is_public = 1';
 
     // 일정 장소(s.venue_id)가 승인된 장소면 그곳을, 아니면(삭제·대기) 동호회 기본 장소를 보여준다
     const rows = await dbAll(
-      `SELECT s.id, s.title, s.start_at, s.end_at, s.capacity, s.fee,
+      `SELECT s.id, s.title, s.start_at, s.end_at, s.capacity, s.fee, s.guest_slots,
               (s.rsvp_deadline IS NOT NULL AND s.rsvp_deadline <= LOCALTIMESTAMP(0))::int AS is_deadline_passed,
               c.id AS club_id, c.name AS club_name,
               cv.id AS club_venue_id, cv.sport AS sport,
@@ -269,12 +276,13 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }) {
               COALESCE(v.address, cv.address) AS venue_address,
               COALESCE(v.lat, cv.lat) AS lat,
               COALESCE(v.lng, cv.lng) AS lng,
-              (SELECT COUNT(*) FROM rsvps a WHERE a.schedule_id = s.id AND a.response = 'attend') AS attend_count
+              (SELECT COUNT(*) FROM rsvps a WHERE a.schedule_id = s.id AND a.response = 'attend') AS member_count,
+              (SELECT COUNT(*) FROM schedule_guests g WHERE g.schedule_id = s.id AND g.status = 'approved') AS guest_count
        FROM schedules s
        JOIN clubs c ON c.id = s.club_id
        JOIN venues cv ON cv.id = c.venue_id
        LEFT JOIN venues v ON v.id = s.venue_id AND v.status = 'approved'
-       WHERE c.is_public = 1
+       WHERE ${scopeWhere}
          AND cv.status = 'approved'
          AND s.start_at >= LOCALTIMESTAMP(0)
          AND s.start_at < LOCALTIMESTAMP(0) + make_interval(days => ?::int)
@@ -284,23 +292,34 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }) {
     );
 
     return res.json({
-      meetups: rows.map((r) => ({
-        id: r.id,
-        title: r.title,
-        start_at: r.start_at,
-        end_at: r.end_at,
-        capacity: r.capacity,
-        fee: r.fee,
-        attend_count: r.attend_count,
-        // 투표 마감이 지났거나 정원이 찼으면 더 이상 참석할 수 없다
-        is_closed: r.is_deadline_passed === 1 || (r.capacity != null && r.attend_count >= r.capacity),
-        sport: r.sport,
-        lat: r.lat,
-        lng: r.lng,
-        club: { id: r.club_id, name: r.club_name },
-        venue: { id: r.venue_id, name: r.venue_name, address: r.venue_address },
-        club_venue_id: r.club_venue_id, // 카드를 누르면 이 장소 화면(동호회 목록·가입 신청)으로 이동
-      })),
+      meetups: rows.map((r) => {
+        const joined = r.member_count + r.guest_count;
+        const isFull = r.capacity != null && joined >= r.capacity;
+        const deadlinePassed = r.is_deadline_passed === 1;
+        return {
+          id: r.id,
+          title: r.title,
+          start_at: r.start_at,
+          end_at: r.end_at,
+          capacity: r.capacity,
+          fee: r.fee,
+          attend_count: joined,
+          // 투표 마감이 지났거나 정원이 찼으면 더 이상 참석할 수 없다
+          is_closed: deadlinePassed || isFull,
+          // 급구(비회원 모집). slots 가 null 이면 급구하지 않는 일정
+          guest: {
+            slots: r.guest_slots ?? null,
+            approved: r.guest_count,
+            open: r.guest_slots != null && !deadlinePassed && !isFull && r.guest_count < r.guest_slots,
+          },
+          sport: r.sport,
+          lat: r.lat,
+          lng: r.lng,
+          club: { id: r.club_id, name: r.club_name },
+          venue: { id: r.venue_id, name: r.venue_name, address: r.venue_address },
+          club_venue_id: r.club_venue_id, // 급구가 아닌 카드를 누르면 이 장소 화면(동호회 목록·가입 신청)으로 이동
+        };
+      }),
     });
   });
 

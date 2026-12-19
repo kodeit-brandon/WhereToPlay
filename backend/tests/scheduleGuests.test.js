@@ -455,3 +455,79 @@ describe('일정·동호회를 지우면 급구 신청도 지워진다', () => {
     expect(await dbAll('SELECT id FROM schedule_guests WHERE schedule_id = ?', [id])).toEqual([]);
   });
 });
+
+describe('급구 목록 GET /api/meetups (2차)', () => {
+  // 앞선 테스트가 만든 일정이 많아 기본 개수(20)를 넘을 수 있으므로 limit=50 으로 본다
+  const meetups = (query = '') => request(app).get(`/api/meetups${query}`);
+
+  test('guest=1 이면 급구 일정만, 비공개 동호회의 급구 일정도 넣는다. 기본 목록에는 비공개 동호회가 없다', async () => {
+    const plain = await createSchedule(1, { title: '급구 아닌 정기 운동', start_at: localAfter(2) });
+    expect(plain.status).toBe(201);
+    const publicGuest = await newGuestSchedule({ guestSlots: 3, days: 2 });
+    // 동호회 3(올팍 테니스 클럽)은 비공개, 회장 현우
+    const privateRes = await createSchedule(3, { title: '비공개 급구', start_at: localAfter(2), guest_slots: 2 }, USERS.hyunwoo);
+    expect(privateRes.status).toBe(201);
+    const privateGuest = privateRes.body.schedule.id;
+
+    const guestList = await meetups('?guest=1&limit=50');
+    expect(guestList.status).toBe(200);
+    const ids = guestList.body.meetups.map((m) => m.id);
+    expect(ids).toEqual(expect.arrayContaining([publicGuest, privateGuest]));
+    expect(ids).not.toContain(plain.body.schedule.id);
+    guestList.body.meetups.forEach((m) => expect(m.guest.slots).not.toBeNull());
+
+    const priv = guestList.body.meetups.find((m) => m.id === privateGuest);
+    expect(priv.guest).toEqual({ slots: 2, approved: 0, open: true });
+    expect(priv.club).toEqual({ id: 3, name: '올팍 테니스 클럽' });
+    expect(priv).not.toHaveProperty('description');
+
+    const all = await meetups('?limit=50');
+    const allIds = all.body.meetups.map((m) => m.id);
+    expect(allIds).not.toContain(privateGuest);
+    expect(allIds).toEqual(expect.arrayContaining([publicGuest, plain.body.schedule.id]));
+    expect(all.body.meetups.find((m) => m.id === plain.body.schedule.id).guest).toEqual({
+      slots: null,
+      approved: 0,
+      open: false,
+    });
+  });
+
+  test('참가 인원(attend_count)과 마감은 확정된 급구 참가자를 합쳐 센다', async () => {
+    // 정원 3: 회원 1명 참석 + 급구 2명 확정 → 마감
+    const id = await newGuestSchedule({ guestSlots: 2, capacity: 3, days: 2 });
+    expect((await rsvp(id, 'attend', USERS.yuna)).status).toBe(200);
+    for (const userId of [USERS.donghyun, USERS.jiyoung]) {
+      expect((await apply(id, {}, userId)).status).toBe(201);
+    }
+    let m = (await meetups('?guest=1&limit=50')).body.meetups.find((x) => x.id === id);
+    expect(m.attend_count).toBe(1);
+    expect(m.guest).toEqual({ slots: 2, approved: 0, open: true });
+    expect(m.is_closed).toBe(false);
+
+    const pending = (await listApps(id, USERS.minsu, 'pending')).body.applications;
+    expect((await decide(id, pending[0].id, 'approved')).status).toBe(200);
+    m = (await meetups('?guest=1&limit=50')).body.meetups.find((x) => x.id === id);
+    expect(m.attend_count).toBe(2);
+    expect(m.guest).toEqual({ slots: 2, approved: 1, open: true });
+
+    expect((await decide(id, pending[1].id, 'approved')).status).toBe(200);
+    m = (await meetups('?guest=1&limit=50')).body.meetups.find((x) => x.id === id);
+    expect(m.attend_count).toBe(3);
+    expect(m.is_closed).toBe(true);
+    expect(m.guest.open).toBe(false); // 인원이 찬 급구도 목록에는 남는다
+  });
+
+  test('투표 마감이 지난 급구는 open=false, 지난 일정과 days 밖 일정은 빠진다', async () => {
+    const deadline = await insertRaw({ startOffsetDays: 2, deadlineOffsetDays: -0.1 });
+    const past = await insertRaw({ startOffsetDays: -1 });
+    const far = await newGuestSchedule({ days: 20 });
+
+    const week = (await meetups('?guest=1&limit=50')).body.meetups;
+    expect(week.find((m) => m.id === deadline).guest.open).toBe(false);
+    expect(week.map((m) => m.id)).not.toContain(past);
+    expect(week.map((m) => m.id)).not.toContain(far);
+
+    const month = (await meetups('?guest=1&days=30&limit=50')).body.meetups;
+    expect(month.map((m) => m.id)).toContain(far);
+  });
+});

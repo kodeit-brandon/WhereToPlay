@@ -1,5 +1,6 @@
-import { AlarmClock, Pencil, Trash2, Users, Wallet } from 'lucide-react';
+import { AlarmClock, Pencil, Trash2, UserPlus, Users, Wallet } from 'lucide-react';
 import Avatar from './Avatar';
+import GuestApplications from './GuestApplications';
 import Badge from './Badge';
 import { ClockIcon, PinIcon } from './Icons';
 import { RESPONSE_META, statusBadge } from './ScheduleCard';
@@ -21,8 +22,23 @@ function InfoLine({ icon, children }) {
   );
 }
 
-/** 일정 상세 + 투표 + 참석자 명단 (BottomSheet 안에 들어가는 내용) */
-export default function ScheduleSheet({ schedule: s, loading, voting, canSeeList, canManage, onVote, onEdit, onDelete }) {
+/**
+ * 일정 상세 + 투표 + 참석자 명단 (BottomSheet 안에 들어가는 내용)
+ * 급구(비회원 모집) 중이거나 확정된 게스트가 있으면 급구 칸을 보여 주고,
+ * 운영진(canManage)에게는 승인 대기 신청의 승인·거절을 보여 준다. 처리 후 onGuestChanged(message) 를 부른다.
+ */
+export default function ScheduleSheet({
+  schedule: s,
+  loading,
+  voting,
+  canSeeList,
+  canManage,
+  onVote,
+  onEdit,
+  onDelete,
+  onGuestChanged,
+  onAuthError,
+}) {
   if (loading || !s) {
     return (
       <div className="py-10 space-y-3 animate-pulse">
@@ -38,6 +54,10 @@ export default function ScheduleSheet({ schedule: s, loading, voting, canSeeList
   const deadline = parseLocal(s.rsvp_deadline);
   const voted = Boolean(s.my_response);
   const showList = voted || canSeeList;
+  const guest = s.guest || { slots: null, approved: 0, pending: 0, open: false };
+  const guestList = s.attendees?.guests || [];
+  // 급구를 끈 뒤에도 확정된 게스트나 남은 신청이 있으면 칸을 남긴다
+  const showGuest = guest.slots != null || guest.approved > 0 || (canManage && guest.pending > 0);
 
   let notice = null;
   if (s.close_reason === 'started') notice = '이미 시작했거나 지난 일정이라 투표할 수 없어요.';
@@ -129,6 +149,7 @@ export default function ScheduleSheet({ schedule: s, loading, voting, canSeeList
       <div className="mt-6">
         <h3 className="text-[15px] font-bold text-gray-900">
           참석자 <span className="text-brand-600">{s.counts.attend}</span>
+          {guest.approved > 0 && <span className="text-gray-500 font-bold"> + 게스트 {guest.approved}</span>}
           {s.capacity ? <span className="text-gray-400 font-bold"> / {s.capacity}</span> : null}
         </h3>
         {!showList ? (
@@ -157,6 +178,47 @@ export default function ScheduleSheet({ schedule: s, loading, voting, canSeeList
           </p>
         )}
       </div>
+
+      {/* 급구(비회원 게스트) */}
+      {showGuest && (
+        <div className="mt-6" data-testid="guest-section">
+          <h3 className="flex items-center gap-1.5 text-[15px] font-bold text-gray-900">
+            <UserPlus className="w-4 h-4 text-brand-600" aria-hidden="true" />
+            급구 게스트
+            <span className="text-brand-600">{guest.approved}</span>
+            {guest.slots != null && <span className="text-gray-400"> / {guest.slots}</span>}
+            {guest.slots == null ? (
+              <span className="ml-1 px-1.5 py-0.5 rounded-md bg-gray-100 text-[11px] font-semibold text-gray-500">급구 끔</span>
+            ) : guest.open ? (
+              <span className="ml-1 px-1.5 py-0.5 rounded-md bg-orange-50 text-[11px] font-semibold text-orange-600">모집중</span>
+            ) : (
+              <span className="ml-1 px-1.5 py-0.5 rounded-md bg-gray-100 text-[11px] font-semibold text-gray-500">모집 마감</span>
+            )}
+          </h3>
+          {showList &&
+            (guestList.length === 0 ? (
+              <p className="mt-2 text-xs text-gray-400">아직 확정된 게스트가 없어요.</p>
+            ) : (
+              <ul className="mt-3 flex flex-wrap gap-2" aria-label="게스트 목록">
+                {guestList.map((p) => (
+                  <li key={p.user_id} className="flex items-center gap-1.5 pl-1 pr-3 py-1 rounded-full bg-orange-50">
+                    <Avatar src={p.profile_image} name={p.nickname} size="w-7 h-7 text-xs" />
+                    <span className="text-sm font-bold text-orange-600">{p.nickname}</span>
+                  </li>
+                ))}
+              </ul>
+            ))}
+          {canManage && (
+            <GuestApplications
+              key={s.id}
+              scheduleId={s.id}
+              disabled={s.close_reason === 'started'}
+              onChanged={onGuestChanged}
+              onAuthError={onAuthError}
+            />
+          )}
+        </div>
+      )}
     </div>
   );
 }

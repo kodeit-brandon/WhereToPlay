@@ -116,6 +116,18 @@ export default function ClubDetail() {
     }
   };
 
+  // 운영진이 급구 신청을 승인·거절하면 확정 인원·정원 마감이 바뀌므로 일정 상세를 다시 받는다
+  const onGuestChanged = (message) => {
+    if (message) setToast(message);
+    const id = openId;
+    fetchSchedule(id)
+      .then((s) => {
+        setDetail((d) => (d && d.id === id ? s : d));
+        replaceInList(s);
+      })
+      .catch(() => {});
+  };
+
   // 회장·일정 관리 운영진: 일정 수정 → 기존 값이 채워진 폼으로
   const onEditSchedule = (s) => {
     setOpenId(null);
@@ -306,6 +318,8 @@ export default function ClubDetail() {
             onVote={onVote}
             onEdit={onEditSchedule}
             onDelete={onDeleteSchedule}
+            onGuestChanged={onGuestChanged}
+            onAuthError={logout}
           />
         </BottomSheet>
 

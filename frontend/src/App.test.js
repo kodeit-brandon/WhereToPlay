@@ -2693,3 +2693,210 @@ describe('위치 헬퍼', () => {
     expect(sorted.map((v) => v.id)).toEqual(['near', 'far', 'none']);
   });
 });
+
+describe('동호회 급구 3차: 운영진 화면과 내 일정', () => {
+  const AUTH = { headers: { Authorization: `Bearer ${FAKE_TOKEN}` } };
+  const GS = {
+    id: 31, club_id: 1, title: '토요 복식 급구', description: null, start_at: '2099-11-21 09:00:00', end_at: '2099-11-21 12:00:00',
+    venue: { id: 1, name: '잠실 배드민턴 체육관', address: '서울 송파구' }, capacity: 12, fee: 5000, rsvp_deadline: null,
+    counts: { attend: 8, maybe: 0, absent: 0 }, my_response: null,
+    guest: { slots: 3, approved: 1, pending: 2, open: true },
+    is_closed: false, close_reason: null, can_vote: true, can_attend: true, created_by: { id: 1, nickname: '민수' },
+  };
+  const GS_ATTENDEES = { attend: [{ user_id: 1, nickname: '민수' }], maybe: [], absent: [], guests: [{ user_id: 21, nickname: '게스트지호' }] };
+  const APPS = [
+    { id: 101, status: 'pending', message: '복식 가능해요', created_at: '2026-12-20 01:00:00', user: { id: 22, nickname: '하늘', profile_image: null } },
+    { id: 102, status: 'pending', message: null, created_at: '2026-12-20 02:00:00', user: { id: 23, nickname: '바다', profile_image: null } },
+  ];
+  const listResponse = (canManage, schedules = [GS]) => ({
+    club: { id: 1, name: '잠실 셔틀콕즈', venue_id: 1, venue_name: '잠실 배드민턴 체육관', venue_status: 'approved', sport: '배드민턴', member_count: 5, max_members: 30 },
+    my_role: canManage ? 'admin' : 'member',
+    my_role_label: canManage ? '회장' : '회원',
+    can_manage: canManage,
+    can_access_manage: canManage,
+    schedules,
+  });
+
+  function mockGets({ canManage = true, schedule = GS, apps = APPS } = {}) {
+    let current = { ...schedule, attendees: GS_ATTENDEES };
+    axios.get.mockImplementation((url) => {
+      if (url.endsWith('/api/auth/me')) return Promise.resolve({ data: { user: ME } });
+      if (url.includes('/api/clubs/1/schedules')) return Promise.resolve({ data: listResponse(canManage, [schedule]) });
+      if (url.includes(`/api/schedules/${schedule.id}/guest-applications`)) {
+        return Promise.resolve({ data: { guest_slots: schedule.guest.slots, guest_count: schedule.guest.approved, applications: apps } });
+      }
+      if (url.endsWith(`/api/schedules/${schedule.id}`)) return Promise.resolve({ data: { schedule: current } });
+      return Promise.reject(new Error(`unexpected GET ${url}`));
+    });
+    return { setDetail: (s) => { current = s; } };
+  }
+
+  beforeEach(() => {
+    localStorage.setItem('wtp.token', FAKE_TOKEN);
+    localStorage.setItem('wtp.user', JSON.stringify(ME));
+  });
+
+  async function openSheet() {
+    renderApp('/clubs/1');
+    fireEvent.click(await screen.findByRole('button', { name: /토요 복식 급구/ }));
+    return screen.findByRole('dialog');
+  }
+
+  test('일정 카드에 급구 현황(확정/모집 인원, 승인 대기)이 보이고, 참석 인원은 게스트를 합쳐 센다', async () => {
+    mockGets();
+    renderApp('/clubs/1');
+    const card = await screen.findByRole('button', { name: /토요 복식 급구/ });
+    expect(card).toHaveTextContent('급구 1/3 · 대기 2');
+    expect(card).toHaveTextContent('9 / 12명');
+  });
+
+  test('운영진: 바텀시트에서 승인 대기 신청을 보고 승인하면 PUT 후 일정을 다시 받는다', async () => {
+    const api = mockGets();
+    const sheet = await openSheet();
+    const section = await within(sheet).findByTestId('guest-section');
+    expect(section).toHaveTextContent('급구 게스트1 / 3모집중');
+    expect(within(section).getByRole('list', { name: '게스트 목록' })).toHaveTextContent('게스트지호');
+    const list = await within(section).findByRole('list', { name: '급구 신청 목록' });
+    expect(axios.get).toHaveBeenCalledWith('http://localhost:5001/api/schedules/31/guest-applications?status=pending', AUTH);
+    expect(list).toHaveTextContent('하늘');
+    expect(list).toHaveTextContent('“복식 가능해요”');
+    expect(list).toHaveTextContent('바다');
+
+    axios.put.mockResolvedValueOnce({ data: { message: '참여를 확정했어요.', application: { ...APPS[0], status: 'approved' } } });
+    api.setDetail({
+      ...GS, guest: { slots: 3, approved: 2, pending: 1, open: true },
+      attendees: { ...GS_ATTENDEES, guests: [...GS_ATTENDEES.guests, { user_id: 22, nickname: '하늘' }] },
+    });
+    fireEvent.click(within(list).getByRole('button', { name: '하늘 승인' }));
+    await waitFor(() =>
+      expect(axios.put).toHaveBeenCalledWith('http://localhost:5001/api/schedules/31/guest-applications/101', { status: 'approved' }, AUTH)
+    );
+    await waitFor(() => expect(within(section).getByRole('list', { name: '게스트 목록' })).toHaveTextContent('하늘'));
+    expect(within(section).getByRole('list', { name: '급구 신청 목록' })).not.toHaveTextContent('하늘');
+    expect(screen.getByRole('status')).toHaveTextContent('참여를 확정했어요.');
+    expect(screen.getByRole('button', { name: /토요 복식 급구 11월 21일/ })).toHaveTextContent('급구 2/3 · 대기 1');
+  });
+
+  test('운영진: 거절은 확인창을 거치고(취소하면 아무 일 없음), 인원이 차서 409면 안내 후 목록을 새로 받는다', async () => {
+    mockGets();
+    const sheet = await openSheet();
+    const list = await within(sheet).findByRole('list', { name: '급구 신청 목록' });
+
+    window.confirm.mockReturnValueOnce(false);
+    fireEvent.click(within(list).getByRole('button', { name: '바다 거절' }));
+    expect(axios.put).not.toHaveBeenCalled();
+
+    axios.put.mockResolvedValueOnce({ data: { message: '참여 신청을 거절했어요.', application: { ...APPS[1], status: 'rejected' } } });
+    fireEvent.click(within(list).getByRole('button', { name: '바다 거절' }));
+    await waitFor(() =>
+      expect(axios.put).toHaveBeenCalledWith('http://localhost:5001/api/schedules/31/guest-applications/102', { status: 'rejected' }, AUTH)
+    );
+    await waitFor(() => expect(within(sheet).getByRole('list', { name: '급구 신청 목록' })).not.toHaveTextContent('바다'));
+
+    axios.put.mockRejectedValueOnce({ response: { status: 409, data: { error: '급구 인원이나 일정 정원이 모두 찼어요. 인원을 늘린 뒤 승인해 주세요.' } } });
+    const before = axios.get.mock.calls.filter(([u]) => u.includes('guest-applications')).length;
+    fireEvent.click(within(sheet).getByRole('button', { name: '하늘 승인' }));
+    expect(await within(sheet).findByRole('alert')).toHaveTextContent('인원을 늘린 뒤 승인해 주세요');
+    await waitFor(() => expect(axios.get.mock.calls.filter(([u]) => u.includes('guest-applications')).length).toBe(before + 1));
+  });
+
+  test('일반 회원: 투표 전에는 게스트 명단을 감추고, 신청 목록·승인 버튼은 없다', async () => {
+    mockGets({ canManage: false });
+    const sheet = await openSheet();
+    const section = await within(sheet).findByTestId('guest-section');
+    expect(section).toHaveTextContent('급구 게스트1 / 3');
+    expect(within(section).queryByRole('list', { name: '게스트 목록' })).not.toBeInTheDocument();
+    expect(within(section).queryByRole('list', { name: '급구 신청 목록' })).not.toBeInTheDocument();
+    expect(axios.get.mock.calls.some(([u]) => u.includes('guest-applications'))).toBe(false);
+  });
+
+  test('급구가 아니고 게스트도 없는 일정은 급구 칸을 보여 주지 않는다', async () => {
+    mockGets({ schedule: { ...GS, guest: { slots: null, approved: 0, pending: 0, open: false } } });
+    const sheet = await openSheet();
+    await within(sheet).findByText('참석 여부를 알려주세요');
+    expect(within(sheet).queryByTestId('guest-section')).not.toBeInTheDocument();
+    expect(axios.get.mock.calls.some(([u]) => u.includes('guest-applications'))).toBe(false);
+  });
+
+  test('새 일정: 급구를 켜고 인원을 넣으면 guest_slots 를 보내고, 정원보다 많으면 막는다', async () => {
+    mockGets();
+    axios.post.mockResolvedValueOnce({ data: { message: '새 일정이 등록되었습니다.', schedule: { id: 40 } } });
+    renderApp('/clubs/1/schedules/new');
+    fireEvent.change(await screen.findByLabelText('일정 제목 *'), { target: { value: '급구 번개' } });
+    fireEvent.change(screen.getByLabelText('모임 날짜 *'), { target: { value: '2099-12-20' } });
+    fireEvent.change(screen.getByLabelText('정원 (명)'), { target: { value: '4' } });
+    expect(screen.queryByLabelText('급구 인원 (명)')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText(/급구로 게스트 모집/));
+    expect(screen.getByLabelText('급구 인원 (명)')).toHaveValue(1);
+
+    fireEvent.change(screen.getByLabelText('급구 인원 (명)'), { target: { value: '5' } });
+    fireEvent.click(screen.getByRole('button', { name: '일정 등록하기' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('급구 인원은 정원보다 많을 수 없어요.');
+    expect(axios.post).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText('급구 인원 (명)'), { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: '일정 등록하기' }));
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        'http://localhost:5001/api/clubs/1/schedules',
+        expect.objectContaining({ title: '급구 번개', capacity: 4, guest_slots: 2 }),
+        AUTH
+      )
+    );
+  });
+
+  test('일정 수정: 급구 값이 채워지고, 끄면 guest_slots: null 을 보낸다 (확정 게스트는 남는다는 안내)', async () => {
+    mockGets();
+    axios.put.mockResolvedValueOnce({ data: { message: '일정을 수정했습니다.', schedule: GS } });
+    renderApp('/clubs/1/schedules/31/edit');
+    await waitFor(() => expect(screen.getByLabelText('일정 제목 *')).toHaveValue('토요 복식 급구'));
+    expect(screen.getByLabelText(/급구로 게스트 모집/)).toBeChecked();
+    expect(screen.getByLabelText('급구 인원 (명)')).toHaveValue(3);
+    expect(screen.getByText(/지금 확정된 게스트 1명/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText(/급구로 게스트 모집/));
+    expect(screen.getByText('급구를 꺼도 이미 확정된 게스트 1명은 그대로 참여해요.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '수정 완료' }));
+    await waitFor(() =>
+      expect(axios.put).toHaveBeenCalledWith(
+        'http://localhost:5001/api/schedules/31',
+        expect.objectContaining({ title: '토요 복식 급구', guest_slots: null }),
+        AUTH
+      )
+    );
+  });
+
+  test('일정 수정: 확정된 게스트보다 적은 급구 인원은 막는다', async () => {
+    mockGets({ schedule: { ...GS, guest: { slots: 3, approved: 2, pending: 0, open: true } } });
+    renderApp('/clubs/1/schedules/31/edit');
+    await waitFor(() => expect(screen.getByLabelText('급구 인원 (명)')).toHaveValue(3));
+    fireEvent.change(screen.getByLabelText('급구 인원 (명)'), { target: { value: '1' } });
+    fireEvent.click(screen.getByRole('button', { name: '수정 완료' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('급구로 이미 2명이 확정됐어요.');
+    expect(axios.put).not.toHaveBeenCalled();
+  });
+
+  test('내 일정: 급구로 확정된 일정은 게스트 표시와 함께 급구 안내 화면으로 연결된다', async () => {
+    axios.get.mockImplementation((url) => {
+      if (url.endsWith('/api/auth/me')) return Promise.resolve({ data: { user: ME } });
+      if (url.endsWith('/api/users/me/schedules')) {
+        return Promise.resolve({
+          data: {
+            schedules: [
+              { id: 1, title: '토요 정기 운동', start_at: '2099-11-21 09:00:00', end_at: null, fee: 0, capacity: 20, attend_count: 3, my_response: 'attend', is_guest: false, club: { id: 1, name: '잠실 셔틀콕즈', sport: '배드민턴' }, venue: null },
+              { id: 31, title: '토요 복식 급구', start_at: '2099-11-22 09:00:00', end_at: null, fee: 5000, capacity: 12, attend_count: 8, my_response: 'attend', is_guest: true, club: { id: 3, name: '반포 3on3', sport: '농구' }, venue: null },
+            ],
+          },
+        });
+      }
+      return Promise.resolve({ data: [] });
+    });
+    renderApp('/my/schedules');
+    const guestCard = await screen.findByRole('link', { name: /토요 복식 급구/ });
+    expect(guestCard).toHaveAttribute('href', '/schedules/31/guest');
+    expect(guestCard).toHaveTextContent('게스트');
+    const memberCard = screen.getByRole('link', { name: /토요 정기 운동/ });
+    expect(memberCard).toHaveAttribute('href', '/clubs/1');
+    expect(memberCard).not.toHaveTextContent('게스트');
+  });
+});

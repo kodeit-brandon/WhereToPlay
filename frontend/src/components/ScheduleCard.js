@@ -22,7 +22,9 @@ export default function ScheduleCard({ schedule: s, onClick }) {
   const badge = statusBadge(s);
   const my = RESPONSE_META[s.my_response];
   const dd = dDay(s.start_at);
-  const ratio = s.capacity ? Math.min(100, Math.round((s.counts.attend / s.capacity) * 100)) : null;
+  // 정원은 회원 참석 + 급구로 확정된 게스트를 합쳐 센다 (서버와 같은 기준)
+  const joined = s.counts.attend + (s.guest?.approved || 0);
+  const ratio = s.capacity ? Math.min(100, Math.round((joined / s.capacity) * 100)) : null;
   const ended = s.close_reason === 'started';
 
   return (
@@ -50,6 +52,13 @@ export default function ScheduleCard({ schedule: s, onClick }) {
               {badge.text}
             </Badge>
             {!ended && <span className="text-[11px] font-semibold text-gray-400">{dd}</span>}
+            {/* 급구 중인 일정: 확정 게스트 / 모집 인원, 승인 대기 수 */}
+            {!ended && s.guest?.slots != null && (
+              <span className="px-1.5 py-0.5 rounded-md bg-orange-50 text-[11px] font-semibold text-orange-600">
+                급구 {s.guest.approved}/{s.guest.slots}
+                {s.guest.pending > 0 && ` · 대기 ${s.guest.pending}`}
+              </span>
+            )}
             {my && (
               <span className="ml-auto">
                 <Badge icon={my.icon} className={my.chip}>
@@ -73,7 +82,7 @@ export default function ScheduleCard({ schedule: s, onClick }) {
             <div className="flex items-center justify-between text-xs">
               <span className="text-gray-500">참석 확정</span>
               <span className="font-bold text-gray-900">
-                <span className={s.close_reason === 'full' ? 'text-red-500' : 'text-brand-600'}>{s.counts.attend}</span>
+                <span className={s.close_reason === 'full' ? 'text-red-500' : 'text-brand-600'}>{joined}</span>
                 {s.capacity ? ` / ${s.capacity}명` : '명'}
               </span>
             </div>

@@ -32,6 +32,12 @@ function validate(f) {
   if (f.capacity && (!Number.isInteger(Number(f.capacity)) || Number(f.capacity) < 1 || Number(f.capacity) > 999))
     return '정원은 1~999명 사이로 입력해 주세요.';
   if (f.fee && (!Number.isInteger(Number(f.fee)) || Number(f.fee) < 0)) return '참가비는 0원 이상의 숫자로 입력해 주세요.';
+  if (f.guestOn) {
+    const n = Number(f.guestSlots);
+    if (!f.guestSlots || !Number.isInteger(n) || n < 1 || n > 99) return '급구 인원은 1~99명 사이로 입력해 주세요.';
+    if (f.capacity && n > Number(f.capacity)) return '급구 인원은 정원보다 많을 수 없어요.';
+    if (n < f.guestApproved) return `급구로 이미 ${f.guestApproved}명이 확정됐어요. ${f.guestApproved}명 이상으로 정해 주세요.`;
+  }
   if (f.deadline) {
     const d = new Date(f.deadline);
     if (d <= new Date() || d > start) return '투표 마감은 지금 이후, 모임 시작 전이어야 해요.';
@@ -51,7 +57,21 @@ function scheduleToForm(s) {
     fee: s.fee ? String(s.fee) : '',
     deadline: s.rsvp_deadline ? s.rsvp_deadline.slice(0, 16).replace(' ', 'T') : '',
     description: s.description || '',
+    guestOn: s.guest?.slots != null,
+    guestSlots: s.guest?.slots != null ? String(s.guest.slots) : '',
+    guestApproved: s.guest?.approved || 0,
+    guestWasOn: s.guest?.slots != null,
   };
+}
+
+/**
+ * 급구 칸 → API 의 guest_slots
+ * 켜면 인원(숫자). 끄면 수정할 때 원래 급구 중이었던 일정만 null(끄기)을 보내고,
+ * 원래 급구가 아니었으면 키를 보내지 않는다(서버는 키가 없으면 그대로 둔다).
+ */
+function guestSlotsBody(f) {
+  if (f.guestOn) return Number(f.guestSlots);
+  return f.guestWasOn ? null : undefined;
 }
 
 /** 새 일정 만들기 + 일정 수정 (scheduleId 가 있으면 수정 모드) */
@@ -77,6 +97,10 @@ export default function ScheduleForm() {
     fee: '',
     deadline: '',
     description: '',
+    guestOn: false, // 급구(비회원 모집) 켜기
+    guestSlots: '',
+    guestApproved: 0, // 이미 확정된 급구 게스트 수 (수정할 때)
+    guestWasOn: false, // 수정 전 일정이 급구 중이었는지
   });
 
   useEffect(() => {
@@ -129,6 +153,8 @@ export default function ScheduleForm() {
       rsvp_deadline: form.deadline || undefined,
       description: form.description.trim() || undefined,
     };
+    const guestSlots = guestSlotsBody(form);
+    if (guestSlots !== undefined) body.guest_slots = guestSlots;
     try {
       if (isEdit) {
         await updateSchedule(scheduleId, body);
@@ -271,6 +297,52 @@ export default function ScheduleForm() {
               <Label htmlFor="deadline">투표 마감 (선택)</Label>
               <input id="deadline" name="deadline" type="datetime-local" className={fieldBox} value={form.deadline} onChange={onChange} />
               <p className="mt-1.5 pl-1 text-xs text-gray-400">비워두면 모임 시작 전까지 투표할 수 있어요.</p>
+            </div>
+
+            {/* 급구: 모자란 인원을 비회원 게스트로 모집 (2026-12-20 급구 3차) */}
+            <div className="p-4 rounded-2xl bg-white border border-gray-200">
+              <label htmlFor="guestOn" className="flex items-start gap-3 cursor-pointer">
+                <input
+                  id="guestOn"
+                  name="guestOn"
+                  type="checkbox"
+                  className="mt-1 w-5 h-5 accent-brand-500"
+                  checked={form.guestOn}
+                  onChange={(e) => {
+                    const on = e.target.checked;
+                    setForm((f) => ({ ...f, guestOn: on, guestSlots: on && !f.guestSlots ? '1' : f.guestSlots }));
+                  }}
+                />
+                <span>
+                  <span className="block text-sm font-bold text-gray-700">급구로 게스트 모집</span>
+                  <span className="block mt-0.5 text-xs text-gray-500">
+                    켜면 회원이 아닌 사람도 홈의 '게스트 모집'에서 이 일정을 보고 참여를 신청할 수 있어요. 운영진이 승인해야 확정돼요.
+                  </span>
+                </span>
+              </label>
+              {form.guestOn && (
+                <div className="mt-3">
+                  <TextField
+                    id="guestSlots"
+                    name="guestSlots"
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={99}
+                    label="급구 인원 (명)"
+                    placeholder="예) 2"
+                    value={form.guestSlots}
+                    onChange={onChange}
+                  />
+                  <p className="mt-1.5 pl-1 text-xs text-gray-400">
+                    정원이 있으면 회원 참석과 확정된 게스트를 합쳐서 세요.
+                    {form.guestApproved > 0 && ` 지금 확정된 게스트 ${form.guestApproved}명.`}
+                  </p>
+                </div>
+              )}
+              {!form.guestOn && form.guestWasOn && form.guestApproved > 0 && (
+                <p className="mt-2 text-xs text-gray-500">급구를 꺼도 이미 확정된 게스트 {form.guestApproved}명은 그대로 참여해요.</p>
+              )}
             </div>
 
             <div>

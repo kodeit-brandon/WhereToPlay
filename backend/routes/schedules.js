@@ -326,7 +326,8 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }) {
   /**
    * GET /api/users/me/schedules?responses=attend[,maybe]  (인증 필요)
    * 내가 승인된 회원인 모든 동호회의 '예정된' 일정 중 내가 참석(기본)으로 투표한 일정, 날짜 오름차순
-   * 200 → { schedules: [{ id, title, start_at, end_at, fee, capacity, attend_count, my_response,
+   * responses 에 attend 가 있으면 급구로 참여가 확정된 다른 동호회의 일정도 넣는다 (is_guest: true, my_response: 'attend').
+   * 200 → { schedules: [{ id, title, start_at, end_at, fee, capacity, attend_count, my_response, is_guest,
    *                       club: { id, name, sport }, venue: { id, name, address } }] }
    */
   router.get('/users/me/schedules', authMiddleware, async (req, res) => {
@@ -361,8 +362,38 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }) {
       [req.user.id, ...responses]
     );
 
+    // 급구로 확정된 일정 (2026-12-20 급구 3차). 회원 투표로 이미 들어간 일정은 빼서 두 번 나오지 않게 한다
+    let guestRows = [];
+    if (responses.includes('attend')) {
+      guestRows = await dbAll(
+        `SELECT s.id, s.title, s.start_at, s.end_at, s.fee, s.capacity,
+                'attend' AS my_response,
+                c.id AS club_id, c.name AS club_name,
+                v.id AS venue_id, v.name AS venue_name, v.address AS venue_address,
+                cv.sport AS sport,
+                (SELECT COUNT(*) FROM rsvps a WHERE a.schedule_id = s.id AND a.response = 'attend') AS attend_count
+         FROM schedule_guests g
+         JOIN schedules s ON s.id = g.schedule_id
+         JOIN clubs c ON c.id = s.club_id
+         JOIN venues cv ON cv.id = c.venue_id
+         LEFT JOIN venues v ON v.id = s.venue_id
+         WHERE g.user_id = ? AND g.status = 'approved'
+           AND s.start_at >= LOCALTIMESTAMP(0)
+         ORDER BY s.start_at ASC, s.id ASC
+         LIMIT 100`,
+        [req.user.id]
+      );
+    }
+    const memberIds = new Set(rows.map((r) => r.id));
+    const merged = [
+      ...rows.map((r) => ({ ...r, is_guest: false })),
+      ...guestRows.filter((r) => !memberIds.has(r.id)).map((r) => ({ ...r, is_guest: true })),
+    ]
+      .sort((a, b) => (a.start_at < b.start_at ? -1 : a.start_at > b.start_at ? 1 : a.id - b.id))
+      .slice(0, 100);
+
     return res.json({
-      schedules: rows.map((r) => ({
+      schedules: merged.map((r) => ({
         id: r.id,
         title: r.title,
         start_at: r.start_at,
@@ -371,6 +402,7 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }) {
         capacity: r.capacity,
         attend_count: r.attend_count,
         my_response: r.my_response,
+        is_guest: r.is_guest,
         club: { id: r.club_id, name: r.club_name, sport: r.sport },
         venue: r.venue_id ? { id: r.venue_id, name: r.venue_name, address: r.venue_address } : null,
       })),

@@ -6,6 +6,7 @@
  *   DELETE /api/schedules/:id/guest-applications/me
  *   GET    /api/schedules/:id/guest-applications
  *   PUT    /api/schedules/:id/guest-applications/:guestId
+ *   GET    /api/users/me/schedules 에 확정된 급구 일정 (2026-12-20, 3차)
  *
  * 동호회 1(잠실 셔틀콕즈): 회장 민수, 부회장 현우, 총무 서연(일정 관리만), 일반 회원 유나, 가입 대기 지영.
  * 동현(5)과 서비스 관리자(7)는 동호회 1 회원이 아니다. 동호회 3 회장은 현우.
@@ -529,5 +530,75 @@ describe('급구 목록 GET /api/meetups (2차)', () => {
 
     const month = (await meetups('?guest=1&days=30&limit=50')).body.meetups;
     expect(month.map((m) => m.id)).toContain(far);
+  });
+});
+
+describe('내 일정에 확정된 급구 (3차)', () => {
+  const mine = (userId, query = '') => as(request(app).get(`/api/users/me/schedules${query}`), userId);
+
+  test('확정된 급구 일정만 is_guest=true 로 들어가고, 승인 대기·거절·취소·지난 일정은 없다', async () => {
+    const approvedId = await newGuestSchedule({ guestSlots: 3, days: 4 });
+    const pendingId = await newGuestSchedule({ guestSlots: 3, days: 5 });
+    const rejectedId = await newGuestSchedule({ guestSlots: 3, days: 6 });
+
+    expect((await apply(approvedId, {}, USERS.donghyun)).status).toBe(201);
+    expect((await apply(pendingId, {}, USERS.donghyun)).status).toBe(201);
+    expect((await apply(rejectedId, {}, USERS.donghyun)).status).toBe(201);
+    const a1 = await guestRow(approvedId, USERS.donghyun);
+    const a3 = await guestRow(rejectedId, USERS.donghyun);
+    expect((await decide(approvedId, a1.id, 'approved')).status).toBe(200);
+    expect((await decide(rejectedId, a3.id, 'rejected')).status).toBe(200);
+
+    // 지난 일정에 확정된 급구 (DB에 바로 넣는다)
+    const pastId = await insertRaw({ startOffsetDays: -1 });
+    await dbRun("INSERT INTO schedule_guests (schedule_id, user_id, status) VALUES (?, ?, 'approved')", [pastId, USERS.donghyun]);
+
+    const res = await mine(USERS.donghyun);
+    expect(res.status).toBe(200);
+    // 앞선 테스트에서 확정된 급구도 있으므로 이번에 만든 일정만 본다
+    const ours = [approvedId, pendingId, rejectedId, pastId];
+    const guestItems = res.body.schedules.filter((s) => s.is_guest && ours.includes(s.id));
+    expect(guestItems.map((s) => s.id)).toEqual([approvedId]);
+    expect(guestItems[0]).toMatchObject({
+      my_response: 'attend',
+      club: { id: 1, name: '잠실 셔틀콕즈' },
+      venue: { id: 1 },
+    });
+    // 회원으로 투표한 일정은 is_guest=false
+    expect(res.body.schedules.filter((s) => !s.is_guest).every((s) => s.my_response === 'attend')).toBe(true);
+
+    // 시작 순 정렬이 유지된다
+    const starts = res.body.schedules.map((s) => s.start_at);
+    expect([...starts].sort()).toEqual(starts);
+
+    // 취소하면 빠진다
+    expect((await cancel(approvedId, USERS.donghyun)).status).toBe(200);
+    const after = await mine(USERS.donghyun);
+    expect(after.body.schedules.some((s) => s.id === approvedId)).toBe(false);
+  });
+
+  test('responses 에 attend 가 없으면 급구 일정은 넣지 않는다', async () => {
+    const id = await newGuestSchedule({ guestSlots: 2, days: 7 });
+    expect((await apply(id, {}, USERS.donghyun)).status).toBe(201);
+    const app1 = await guestRow(id, USERS.donghyun);
+    expect((await decide(id, app1.id, 'approved')).status).toBe(200);
+
+    const maybeOnly = await mine(USERS.donghyun, '?responses=maybe');
+    expect(maybeOnly.status).toBe(200);
+    expect(maybeOnly.body.schedules.some((s) => s.id === id)).toBe(false);
+    const withAttend = await mine(USERS.donghyun, '?responses=attend,maybe');
+    expect(withAttend.body.schedules.find((s) => s.id === id)).toMatchObject({ is_guest: true });
+  });
+
+  test('회원 투표로 이미 들어간 일정은 급구로 두 번 나오지 않는다', async () => {
+    const id = await newGuestSchedule({ guestSlots: 2, days: 8 });
+    // 확정된 급구 줄이 남아 있는 상태에서 같은 사람이 회원으로 참석 투표한 경우 (가입 승인 뒤 등)
+    await dbRun("INSERT INTO schedule_guests (schedule_id, user_id, status) VALUES (?, ?, 'approved')", [id, USERS.yuna]);
+    expect((await rsvp(id, 'attend', USERS.yuna)).status).toBe(200);
+
+    const res = await mine(USERS.yuna);
+    const items = res.body.schedules.filter((s) => s.id === id);
+    expect(items).toHaveLength(1);
+    expect(items[0].is_guest).toBe(false);
   });
 });

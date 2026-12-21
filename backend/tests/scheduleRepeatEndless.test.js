@@ -262,6 +262,51 @@ describe('끝나는 날 없는 반복 API', () => {
     expect(single.body.schedule.repeat).toBeNull();
   });
 
+  /** 채우기가 한동안 안 돈 것처럼 만든다: 두 번째 날짜 뒤를 지우고 generated_until 을 그날로 되돌린다 */
+  async function pretendJobDidNotRun(repeatId) {
+    const rows = await rowsOf(repeatId);
+    const keep = rows[1].repeat_date;
+    await db.dbRun('DELETE FROM schedules WHERE repeat_id = ? AND repeat_date > ?::date', [repeatId, keep]);
+    await db.dbRun('UPDATE schedule_repeats SET generated_until = ?::date WHERE id = ?', [keep, repeatId]);
+    return rows.length;
+  }
+
+  test('동호회 일정 목록을 열면 모자란 반복 날짜를 그 자리에서 채운다 (서버 타이머가 안 돌았어도)', async () => {
+    const res = await createSchedule(endlessRepeat('열 때 채우기'));
+    const id = res.body.repeat_id;
+    const full = await pretendJobDidNotRun(id);
+    expect(await rowsOf(id)).toHaveLength(2);
+
+    const list = await as(request(app).get('/api/clubs/1/schedules'), USERS.yuna);
+    expect(list.status).toBe(200);
+    expect(await rowsOf(id)).toHaveLength(full);
+    expect(list.body.schedules.filter((x) => x.title === '열 때 채우기').length).toBeGreaterThanOrEqual(3);
+
+    // 다시 열어도 더 생기지 않고, 지난 일정 목록은 채우지 않는다
+    await as(request(app).get('/api/clubs/1/schedules'), USERS.yuna);
+    expect(await rowsOf(id)).toHaveLength(full);
+    await pretendJobDidNotRun(id);
+    await as(request(app).get('/api/clubs/1/schedules?scope=past'), USERS.yuna);
+    expect(await rowsOf(id)).toHaveLength(2);
+    // 그만둔 반복은 열어도 채우지 않는다
+    await stop(id);
+    await as(request(app).get('/api/clubs/1/schedules'), USERS.yuna);
+    expect((await rowsOf(id)).length).toBeLessThanOrEqual(2);
+  });
+
+  test('홈 번개 모임 목록(로그인 없이)도 모자란 반복 날짜를 먼저 채우고, 10분 안에는 다시 돌지 않는다', async () => {
+    const res = await createSchedule(endlessRepeat('홈에서 채우기'));
+    const id = res.body.repeat_id;
+    const full = await pretendJobDidNotRun(id);
+    const r = await request(app).get('/api/meetups?days=30');
+    expect(r.status).toBe(200);
+    expect(await rowsOf(id)).toHaveLength(full);
+
+    await pretendJobDidNotRun(id);
+    await request(app).get('/api/meetups?guest=1');
+    expect(await rowsOf(id)).toHaveLength(2); // 방금 돌렸으니 건너뛴다
+  });
+
   test('동호회를 폐쇄하면 반복 규칙도 지워진다', async () => {
     const res = await createSchedule(endlessRepeat('폐쇄 전 반복'));
     expect(res.status).toBe(201);

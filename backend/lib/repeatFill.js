@@ -11,7 +11,10 @@
  * 언제 도나:
  *  - 반복 일정을 만들 때 바로 (routes/schedules.js)
  *  - 서버를 켤 때 한 번, 그 뒤 6시간마다 (startRepeatScheduler, server.js)
- *  - 서버가 늘 켜져 있지 않은 호스팅이면 하루 한 번 `npm run repeats:fill` 을 cron 으로 돌린다 (fill_repeats.js)
+ *  - 일정을 볼 때 그 자리에서 (fillClubRepeats·fillDueRepeatsThrottled, 2026-12-21 브랜든: "그것도 넣어 줘")
+ *    서버가 잠드는 호스팅이라 6시간 타이머가 한동안 못 돌아도, 사용자가 일정을 열면 모자란 날짜가 먼저 채워진다.
+ *    채울 게 없으면 색인을 탄 SELECT 한 번으로 끝난다. 실패해도 일정 목록은 그대로 보여 준다(로그만 남김).
+ *  - 원하면 `npm run repeats:fill` 을 cron 으로 돌릴 수도 있다(fill_repeats.js, 꼭 필요하지는 않다)
  *
  * 날짜·시각은 이 Node 프로세스 현지 시각(KST) 기준이다 (lib/schedules.js 의 nowLocal 과 같은 기준).
  *
@@ -82,13 +85,20 @@ function createRepeatFiller({ dbGet, dbAll, dbTransaction }) {
       .filter((id) => id != null);
   }
 
-  /** 멈추지 않은 모든 규칙 채우기. 반환: 새로 만든 일정 수 */
-  async function fillAllRepeats({ now = nowLocal() } = {}) {
+  /**
+   * 채울 게 남은 규칙만 골라 채우기. clubId 를 주면 그 동호회만. 반환: 새로 만든 일정 수
+   * '채울 게 남았다' = 멈추지 않았고, 만든 곳(generated_until)이 끝나는 날 또는 오늘+8주에 못 미친다.
+   * (첫 날짜가 먼 미래인 규칙은 그 날짜 기준으로 이미 더 멀리 만들어 둬서 걸리지 않는다)
+   */
+  async function fillDueRepeats({ clubId = null, now = nowLocal() } = {}) {
+    const horizon = addDays(now.slice(0, 10), REPEAT_HORIZON_DAYS - 1);
     const rows = await dbAll(
       `SELECT ${REPEAT_COLUMNS} FROM schedule_repeats
        WHERE stopped_at IS NULL
-         AND (until_date IS NULL OR generated_until IS NULL OR generated_until < until_date)
-       ORDER BY id`
+         ${clubId != null ? 'AND club_id = ?' : ''}
+         AND (generated_until IS NULL OR generated_until < LEAST(COALESCE(until_date, ?::date), ?::date))
+       ORDER BY id`,
+      clubId != null ? [clubId, horizon, horizon] : [horizon, horizon]
     );
     let created = 0;
     for (const row of rows) {
@@ -98,7 +108,41 @@ function createRepeatFiller({ dbGet, dbAll, dbTransaction }) {
     return created;
   }
 
-  return { fillRepeat, fillAllRepeats };
+  /** 멈추지 않은 모든 규칙 채우기 (서버 타이머·npm run repeats:fill). 반환: 새로 만든 일정 수 */
+  const fillAllRepeats = ({ now = nowLocal() } = {}) => fillDueRepeats({ now });
+
+  /** 일정을 볼 때: 그 동호회의 모자란 반복 날짜를 먼저 채운다. 오류가 나도 던지지 않는다 */
+  async function fillClubRepeats(clubId) {
+    try {
+      return await fillDueRepeats({ clubId });
+    } catch (err) {
+      console.error(`❌ 반복 일정 채우기 실패(동호회 ${clubId}): ${err.message}`);
+      return 0;
+    }
+  }
+
+  /**
+   * 여러 동호회 일정이 한꺼번에 보이는 곳(홈 번개 모임·게스트 모집)에서: 모든 규칙을 채우되,
+   * 같은 서버에서 minIntervalMs(기본 10분) 안에 이미 돌렸으면 건너뛴다. 오류가 나도 던지지 않는다.
+   */
+  let lastAllFill = 0;
+  let running = null;
+  async function fillDueRepeatsThrottled({ minIntervalMs = 10 * 60 * 1000 } = {}) {
+    if (running) return running;
+    if (Date.now() - lastAllFill < minIntervalMs) return 0;
+    lastAllFill = Date.now();
+    running = fillDueRepeats()
+      .catch((err) => {
+        console.error(`❌ 반복 일정 채우기 실패: ${err.message}`);
+        return 0;
+      })
+      .finally(() => {
+        running = null;
+      });
+    return running;
+  }
+
+  return { fillRepeat, fillDueRepeats, fillAllRepeats, fillClubRepeats, fillDueRepeatsThrottled };
 }
 
 /**

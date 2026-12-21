@@ -48,17 +48,19 @@ function daysBetween(from, to) {
 function createSchedulesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth }) {
   const { getClubContext, getAuthorizedClubContext } = clubAuth;
   const { getScheduleDetail, validateScheduleInput } = createScheduleHelpers({ dbGet, dbAll });
-  const { fillRepeat } = createRepeatFiller({ dbGet, dbAll, dbTransaction });
+  const { fillRepeat, fillClubRepeats, fillDueRepeatsThrottled } = createRepeatFiller({ dbGet, dbAll, dbTransaction });
   const router = express.Router();
 
   /**
    * GET /api/clubs/:clubId/schedules?scope=upcoming|past  (인증 + 승인된 회원)
    * 200 → { club, my_role, can_manage, schedules: [...] }
    *  - upcoming(기본): 시작 전 일정, 가까운 순 / past: 지난 일정, 최근 순 (최대 30개)
+   *  - 보여 주기 전에 이 동호회의 반복 일정 중 모자란 날짜(앞으로 8주)를 먼저 채운다 (lib/repeatFill.js)
    */
   router.get('/clubs/:clubId/schedules', authMiddleware, async (req, res) => {
     const ctx = await getClubContext(Number(req.params.clubId), req.user.id);
     if (ctx.error) return res.status(ctx.status).json({ error: ctx.error });
+    if (req.query.scope !== 'past') await fillClubRepeats(ctx.club.id);
 
     const past = req.query.scope === 'past';
     const rows = await dbAll(
@@ -557,6 +559,9 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth })
     const days = clampInt(req.query.days, 1, 30, 7);
     const limit = clampInt(req.query.limit, 1, 50, 20);
     const guestOnly = req.query.guest === '1' || req.query.guest === 'true';
+    // 여러 동호회 일정이 함께 보이므로 모자란 반복 날짜를 먼저 채운다(같은 서버에서 10분에 한 번까지).
+    // 게스트 모집 목록은 운영진이 날짜마다 켠 일정만 나오지만 같은 이유로 함께 채운다.
+    await fillDueRepeatsThrottled();
     const scopeWhere = guestOnly ? 's.guest_slots IS NOT NULL' : 'c.is_public = 1';
 
     // 일정 장소(s.venue_id)가 승인된 장소면 그곳을, 아니면(삭제·대기) 동호회 기본 장소를 보여준다

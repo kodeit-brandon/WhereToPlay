@@ -2,6 +2,18 @@
 
 최신 기록이 맨 위에 온다. 작업 규칙은 `RULES.md`를 본다.
 
+## 2026-12-21 (브랜든 요청, 오후 작업 2)
+- 한 일: 일정을 볼 때 모자란 반복 날짜를 그 자리에서 채운다(브랜든: "그것도 넣어 줘"). 서버가 잠드는 호스팅이라 6시간 타이머가 한동안 안 돌아도 사용자 눈에는 8주치가 늘 보인다.
+  - `lib/repeatFill.js`: `fillDueRepeats({ clubId })` 는 멈추지 않았고 만든 곳(`generated_until`)이 끝나는 날 또는 오늘+8주에 못 미치는 규칙만 채운다. 채울 게 없으면 SELECT 한 번이다. `fillClubRepeats`(오류가 나도 목록은 보여 줌), `fillDueRepeatsThrottled`(같은 서버에서 10분에 한 번까지, 동시에 들어온 요청은 한 번만 돌림).
+  - `GET /api/clubs/:clubId/schedules`(다가오는 일정)는 그 동호회를, `GET /api/meetups`(홈 번개 모임·게스트 모집)는 전체를 10분에 한 번까지 먼저 채운다. 지난 일정 목록·일정 상세·내 일정은 채우지 않는다(내 일정은 투표한 날짜만 보여서 새 날짜가 나올 일이 없다).
+  - 같은 규칙·날짜 UNIQUE 와 `ON CONFLICT DO NOTHING` 그대로라 동시에 채워도 겹치지 않는다. 6시간 타이머와 `npm run repeats:fill` 도 그대로 둔다(cron 은 이제 필요 없음).
+- 이유: 브랜든 요청(2026-12-21).
+- 변경 파일: backend/lib/repeatFill.js, backend/routes/schedules.js, backend/tests/scheduleRepeatEndless.test.js, docs/PLANNING.md
+- 테스트: 통과 — 백엔드 392개(신규 2), 프론트엔드는 바뀐 것 없음(169개).
+- 로컬에서 할 일: 마이그레이션 추가 없음. 아직 004 를 안 했다면 `npm run db:migrate`.
+- 다음 할 일: 이전 회차와 같다.
+- 결정 필요: 없음 (홈 목록 채우기 간격 10분은 `fillDueRepeatsThrottled` 기본값)
+
 ## 2026-12-21 (브랜든 요청, 오후 작업)
 - 한 일: 끝나는 날 없는 반복 일정, 동호회 만들기 '선택 정보'. 브랜든이 밤 작업 대신 바로 해 달라고 했다.
   - 서버: 반복 규칙을 `schedule_repeats` 에 저장(마이그레이션 `004_schedule_repeats.sql`, `schedules` 에 `repeat_id`·`repeat_date`·`repeat_custom` 추가). `repeat.until` 을 빼면 끝없이 반복한다. `lib/repeatFill.js` 가 앞으로 8주치(56일)를 채운다: 반복을 만들 때 바로, 서버를 켤 때 한 번, 그 뒤 6시간마다(`server.js`), 또는 `npm run repeats:fill`. `generated_until` 뒤의 날짜만 만들어서 지운 날짜는 다시 생기지 않고, `(repeat_id, repeat_date)` UNIQUE 라 두 번 돌려도 겹치지 않는다. 지난 날짜·시각은 만들지 않는다. 끝나는 날이 있는 반복도 규칙을 저장하고 예전처럼 끝나는 날까지 한 번에 만든다(6개월·60개 한도 그대로).

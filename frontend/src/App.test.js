@@ -988,6 +988,12 @@ describe('동호회 만들기', () => {
     expect(screen.getByRole('radio', { name: /반포 한강 농구장/ })).toHaveAttribute('aria-checked', 'true');
     fireEvent.change(screen.getByLabelText('동호회 이름'), { target: { value: ' 반포 나이트 농구 ' } });
     fireEvent.change(screen.getByLabelText('한 줄 소개'), { target: { value: '퇴근 후 한강에서 농구해요' } });
+    // 정원·월 회비는 '선택 정보'에 접혀 있다
+    const extra = screen.getByRole('button', { name: /선택 정보/ });
+    expect(extra).toHaveAttribute('aria-expanded', 'false');
+    expect(extra).toHaveTextContent('정원 제한 없음 · 회비 없음');
+    expect(screen.queryByLabelText('정원 (명)')).not.toBeInTheDocument();
+    fireEvent.click(extra);
     fireEvent.change(screen.getByLabelText('정원 (명)'), { target: { value: '15' } });
     fireEvent.click(screen.getByRole('button', { name: '동호회 개설하기' }));
 
@@ -2883,8 +2889,11 @@ describe('동호회 급구 3차: 운영진 화면과 내 일정', () => {
     const days = within(screen.getByRole('group', { name: '반복 요일' }));
     expect(days.getByRole('button', { name: '화' })).toHaveAttribute('aria-pressed', 'true'); // 모임 날짜의 요일
     fireEvent.click(days.getByRole('button', { name: '목' }));
-    expect(screen.getByLabelText('반복 끝나는 날 *')).toHaveValue('2100-02-15'); // 기본 8주
-    fireEvent.change(screen.getByLabelText('반복 끝나는 날 *'), { target: { value: '2100-01-04' } });
+    // 기본은 끝나는 날 없이 계속 반복. 끝나는 날을 정하면 날짜 칸이 열린다
+    expect(screen.queryByLabelText('반복 끝나는 날')).not.toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole('group', { name: '끝나는 날' })).getByRole('button', { name: '끝나는 날 정하기' }));
+    expect(screen.getByLabelText('반복 끝나는 날')).toHaveValue('2100-02-15'); // 기본 8주
+    fireEvent.change(screen.getByLabelText('반복 끝나는 날'), { target: { value: '2100-01-04' } });
     expect(screen.getByTestId('repeat-preview')).toHaveTextContent('일정 4개가 만들어져요 · 12월 22일 (화) ~ 12월 31일 (목)');
 
     // 반복에는 게스트 필요·투표 마감 칸이 없다
@@ -2923,6 +2932,91 @@ describe('동호회 급구 3차: 운영진 화면과 내 일정', () => {
     fireEvent.click(screen.getByRole('button', { name: '한 번만' }));
     expect(screen.queryByTestId('repeat-section')).not.toBeInTheDocument();
     expect(screen.getByLabelText(/^게스트 필요/)).toBeInTheDocument();
+  });
+
+  test('새 일정: 반복의 기본은 끝나는 날 없이 계속 반복이고, until 없이 보낸다', async () => {
+    mockGets();
+    axios.post.mockResolvedValueOnce({
+      data: { message: '반복 일정을 등록했습니다.', count: 16, schedule_ids: [1], schedule: { id: 1 }, repeat_id: 3, endless: true },
+    });
+    renderApp('/clubs/1/schedules/new');
+    fireEvent.change(await screen.findByLabelText('일정 제목 *'), { target: { value: '화목 정기 운동' } });
+    fireEvent.change(screen.getByLabelText('모임 날짜 *'), { target: { value: '2099-12-22' } }); // 화요일
+    fireEvent.click(screen.getByRole('button', { name: '반복' }));
+    fireEvent.click(within(screen.getByRole('group', { name: '반복 요일' })).getByRole('button', { name: '목' }));
+    expect(within(screen.getByRole('group', { name: '끝나는 날' })).getByRole('button', { name: '계속 반복' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('repeat-preview')).toHaveTextContent('앞으로 8주치 16개를 먼저 만들고, 그 뒤로도 계속 이어서 만들어요 · 첫 일정 12월 22일 (화)');
+
+    fireEvent.click(screen.getByRole('button', { name: '일정 등록하기' }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    const body = axios.post.mock.calls[0][1];
+    expect(body.repeat).toEqual({ weekdays: [2, 4], interval_weeks: 1 });
+    expect(await screen.findByText(/반복 일정이 등록되었어요 🎉 앞으로 8주치 16개를 만들었고/)).toBeInTheDocument();
+  });
+
+  test("반복 일정 수정: '앞으로 전부'를 고르면 날짜를 잠그고 게스트·투표 마감 없이 scope 를 보낸다", async () => {
+    const repeated = { ...GS, guest: { slots: null, approved: 0, pending: 0, open: false }, repeat: { id: 3, weekdays: [6, 2], interval_weeks: 1, until: null, active: true, custom: false } };
+    mockGets({ schedule: repeated });
+    axios.put.mockResolvedValueOnce({ data: { message: '이 날짜부터 반복 일정 7개를 수정했습니다.', updated: 7, skipped: 0, schedule: repeated } });
+    renderApp('/clubs/1/schedules/31/edit');
+    await waitFor(() => expect(screen.getByLabelText('일정 제목 *')).toHaveValue('토요 복식 급구'));
+    const scope = within(screen.getByRole('group', { name: '수정 범위' }));
+    expect(screen.getByTestId('edit-scope')).toHaveTextContent('매주 화·토 반복 일정');
+    expect(scope.getByRole('button', { name: '이 날짜만' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText('투표 마감 (선택)')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('모임 날짜 *'), { target: { value: '2099-11-24' } });
+    fireEvent.click(scope.getByRole('button', { name: '앞으로 전부' }));
+    expect(screen.getByLabelText('모임 날짜 *')).toBeDisabled();
+    expect(screen.getByLabelText('모임 날짜 *')).toHaveValue('2099-11-21'); // 원래 날짜로 돌아간다
+    expect(screen.queryByLabelText('투표 마감 (선택)')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/^게스트 필요/)).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('시작 시간 *'), { target: { value: '10:00' } });
+    fireEvent.click(screen.getByRole('button', { name: '수정 완료' }));
+    await waitFor(() => expect(axios.put).toHaveBeenCalled());
+    const [url, body] = axios.put.mock.calls[0];
+    expect(url).toBe('http://localhost:5001/api/schedules/31');
+    expect(body).toMatchObject({ scope: 'following', start_at: '2099-11-21T10:00' });
+    expect(body).not.toHaveProperty('guest_slots');
+    expect(body.rsvp_deadline).toBeUndefined();
+    expect(await screen.findByText('이 날짜부터 반복 일정 7개를 수정했습니다.')).toBeInTheDocument();
+  });
+
+  test("반복 일정 수정: '이 날짜만'은 scope: 'one' 으로 보낸다", async () => {
+    const repeated = { ...GS, repeat: { id: 3, weekdays: [6], interval_weeks: 2, until: '2100-01-30', active: true, custom: false } };
+    mockGets({ schedule: repeated });
+    axios.put.mockResolvedValueOnce({ data: { message: '이 날짜 일정만 수정했습니다.', schedule: repeated } });
+    renderApp('/clubs/1/schedules/31/edit');
+    await waitFor(() => expect(screen.getByLabelText('일정 제목 *')).toHaveValue('토요 복식 급구'));
+    expect(screen.getByTestId('edit-scope')).toHaveTextContent('격주 토 반복 일정');
+    fireEvent.click(screen.getByRole('button', { name: '수정 완료' }));
+    await waitFor(() => expect(axios.put).toHaveBeenCalled());
+    expect(axios.put.mock.calls[0][1]).toMatchObject({ scope: 'one', guest_slots: 3 });
+  });
+
+  test('반복으로 만든 일정 창: 반복 정보를 보여 주고, 운영진은 반복 그만하기를 누를 수 있다', async () => {
+    const repeated = { ...GS, repeat: { id: 3, weekdays: [2, 6], interval_weeks: 1, until: null, active: true, custom: true } };
+    mockGets({ schedule: repeated });
+    axios.post.mockResolvedValueOnce({ data: { message: '반복을 그만했어요. 앞으로의 일정 5개를 지웠어요.', removed: 5, kept: 1 } });
+    renderApp('/clubs/1');
+    fireEvent.click(await screen.findByRole('button', { name: /토요 복식 급구/ }));
+    const sheet = await screen.findByRole('dialog');
+    expect(await within(sheet).findByTestId('repeat-info')).toHaveTextContent('매주 화·토 반복 · 이 날짜만 바꿈');
+    fireEvent.click(within(sheet).getByRole('button', { name: '반복 그만하기' }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith('http://localhost:5001/api/schedule-repeats/3/stop', {}, AUTH));
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('이 반복을 그만할까요?'));
+    expect(await screen.findByText('반복을 그만했어요. 앞으로의 일정 5개를 지웠어요.')).toBeInTheDocument();
+  });
+
+  test('일반 회원에게는 반복 그만하기가 없고, 그만둔 반복은 그렇게 보인다', async () => {
+    const repeated = { ...GS, repeat: { id: 3, weekdays: [6], interval_weeks: 1, until: '2100-01-30', active: false, custom: false } };
+    mockGets({ schedule: repeated, canManage: false });
+    renderApp('/clubs/1');
+    fireEvent.click(await screen.findByRole('button', { name: /토요 복식 급구/ }));
+    const sheet = await screen.findByRole('dialog');
+    expect(await within(sheet).findByTestId('repeat-info')).toHaveTextContent('매주 토 반복 · 1월 30일 (토)까지 · 반복 그만둠');
+    expect(within(sheet).queryByRole('button', { name: '반복 그만하기' })).not.toBeInTheDocument();
   });
 
   test('일정 수정 화면에는 한 번만·반복 고르기가 없다', async () => {

@@ -10,7 +10,7 @@ import { toDateInput } from '../utils/datetime';
 import { PinIcon } from '../components/Icons';
 import { SportIconTile } from '../components/SportIcon';
 import VenueSearchPicker from '../components/VenueSearchPicker';
-import { WEEKDAY_LABELS, WEEKDAY_ORDER, addDays, expandRepeatDates, shortDate, weekdayOf } from '../utils/repeat';
+import { WEEKDAY_LABELS, WEEKDAY_ORDER, addDays, previewRepeat, repeatLabel, shortDate, weekdayOf } from '../utils/repeat';
 
 const fieldBox =
   'w-full px-4 py-3 min-h-[52px] rounded-xl bg-white text-[15px] text-gray-900 placeholder-gray-400 border border-gray-200 outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10';
@@ -35,6 +35,8 @@ function validate(f) {
   if (f.fee && (!Number.isInteger(Number(f.fee)) || Number(f.fee) < 0)) return '참가비는 0원 이상의 숫자로 입력해 주세요.';
   // 반복 일정에는 게스트·투표 마감을 정하지 않는다 (날짜마다 일정 창에서 게스트 필요를 켠다)
   if (f.repeatOn) return repeatPreview(f).error || '';
+  // '앞으로 전부' 수정도 게스트·투표 마감은 날짜마다 따로라서 보내지 않는다
+  if (f.scope === 'following') return '';
   if (f.guestOn) {
     const n = Number(f.guestSlots);
     if (!f.guestSlots || !Number.isInteger(n) || n < 1 || n > 99) return '게스트 인원은 1~99명 사이로 입력해 주세요.';
@@ -48,9 +50,9 @@ function validate(f) {
   return '';
 }
 
-/** 반복 조건 → 만들어질 날짜 (서버와 같은 규칙, utils/repeat.js) */
+/** 반복 조건 → 만들어질 날짜 (서버와 같은 규칙, utils/repeat.js). 끝나는 날이 없으면 처음 만들어질 8주치 */
 function repeatPreview(f) {
-  return expandRepeatDates(f.date, { weekdays: f.weekdays, intervalWeeks: f.intervalWeeks, until: f.until });
+  return previewRepeat(f.date, { weekdays: f.weekdays, intervalWeeks: f.intervalWeeks, until: f.untilOn ? f.until : '' });
 }
 
 /** 서버 일정(현지 시각 'YYYY-MM-DD HH:MM:SS') → 폼 값 */
@@ -69,6 +71,9 @@ function scheduleToForm(s) {
     guestSlots: s.guest?.slots != null ? String(s.guest.slots) : '',
     guestApproved: s.guest?.approved || 0,
     guestWasOn: s.guest?.slots != null,
+    repeat: s.repeat || null, // 반복으로 만든 일정이면 반복 규칙
+    scope: 'one', // 반복 일정 수정 범위: 'one' 이 날짜만 | 'following' 앞으로 전부
+    origDate: s.start_at.slice(0, 10),
   };
 }
 
@@ -84,8 +89,9 @@ function guestSlotsBody(f) {
 
 /**
  * 새 일정 만들기 + 일정 수정 (scheduleId 가 있으면 수정 모드)
- * 새 일정은 '한 번만'(날짜 하나) 또는 '반복'(요일 여러 개, 매주·격주, 끝나는 날)을 고른다 (2026-12-21).
- * 반복이면 서버가 날짜마다 일정을 따로 만들고, 수정은 날짜 하나씩 한다.
+ * 새 일정은 '한 번만'(날짜 하나) 또는 '반복'(요일 여러 개, 매주·격주, 끝나는 날 또는 계속)을 고른다 (2026-12-21).
+ * 반복이면 서버가 날짜마다 일정을 따로 만든다. 끝나는 날이 없으면 8주치를 먼저 만들고 서버가 이어서 채운다.
+ * 반복으로 만든 일정을 고칠 때는 '이 날짜만' 또는 '앞으로 전부'를 고른다.
  */
 export default function ScheduleForm() {
   const { clubId, scheduleId } = useParams();
@@ -116,7 +122,11 @@ export default function ScheduleForm() {
     repeatOn: false, // 반복 일정 (새 일정만)
     weekdays: [], // 반복 요일 0 일 ~ 6 토
     intervalWeeks: 1, // 1 매주, 2 격주
+    untilOn: false, // 끝나는 날 정하기 (기본은 끝나는 날 없이 계속 반복, 2026-12-21)
     until: '', // 반복 끝나는 날 'YYYY-MM-DD'
+    repeat: null,
+    scope: 'one',
+    origDate: '',
   });
 
   useEffect(() => {
@@ -169,6 +179,10 @@ export default function ScheduleForm() {
       weekdays: f.weekdays.includes(d) ? f.weekdays.filter((x) => x !== d) : [...f.weekdays, d].sort(),
     }));
 
+  // 반복 일정 수정 범위. '앞으로 전부'는 날짜를 옮길 수 없어서 원래 날짜로 되돌린다
+  const setScope = (scope) => setForm((f) => ({ ...f, scope, date: scope === 'following' ? f.origDate : f.date }));
+  const following = isEdit && form.scope === 'following';
+
   const preview = form.repeatOn ? repeatPreview(form) : null;
 
   const onSubmit = async (e) => {
@@ -191,20 +205,32 @@ export default function ScheduleForm() {
       description: form.description.trim() || undefined,
     };
     if (form.repeatOn) {
-      // 반복 일정: 게스트·투표 마감 없이 요일·주기·끝나는 날만 보낸다
+      // 반복 일정: 게스트·투표 마감 없이 요일·주기·끝나는 날(정했으면)만 보낸다
       delete body.rsvp_deadline;
-      body.repeat = { weekdays: form.weekdays, interval_weeks: form.intervalWeeks, until: form.until };
+      body.repeat = { weekdays: form.weekdays, interval_weeks: form.intervalWeeks };
+      if (form.untilOn) body.repeat.until = form.until;
+    } else if (following) {
+      // 앞으로 전부: 게스트·투표 마감은 날짜마다 따로라 보내지 않는다
+      delete body.rsvp_deadline;
+      body.scope = 'following';
     } else {
+      if (isEdit && form.repeat) body.scope = 'one';
       const guestSlots = guestSlotsBody(form);
       if (guestSlots !== undefined) body.guest_slots = guestSlots;
     }
     try {
       if (isEdit) {
-        await updateSchedule(scheduleId, body);
-        navigate(`/clubs/${clubId}`, { replace: true, state: { toast: '일정을 수정했어요 ✏️' } });
+        const res = await updateSchedule(scheduleId, body);
+        const toast = following ? res?.message || '앞으로의 반복 일정을 수정했어요 ✏️' : '일정을 수정했어요 ✏️';
+        navigate(`/clubs/${clubId}`, { replace: true, state: { toast } });
       } else {
         const res = await createSchedule(clubId, body);
-        const toast = form.repeatOn ? `반복 일정 ${res?.count ?? ''}개가 등록되었어요 🎉` : '새 일정이 등록되었어요 🎉';
+        let toast = '새 일정이 등록되었어요 🎉';
+        if (form.repeatOn) {
+          toast = form.untilOn
+            ? `반복 일정 ${res?.count ?? ''}개가 등록되었어요 🎉`
+            : `반복 일정이 등록되었어요 🎉 앞으로 8주치 ${res?.count ?? ''}개를 만들었고, 계속 이어서 만들어요`;
+        }
         navigate(`/clubs/${clubId}`, { replace: true, state: { toast } });
       }
     } catch (err) {
@@ -281,9 +307,43 @@ export default function ScheduleForm() {
               </div>
             )}
 
+            {/* 반복으로 만든 일정 수정: 이 날짜만 / 앞으로 전부 (2026-12-21) */}
+            {isEdit && form.repeat && (
+              <div data-testid="edit-scope">
+                <span className="block text-sm font-bold text-gray-700 mb-1.5 pl-1">
+                  수정 범위 <span className="font-medium text-gray-400">· {repeatLabel(form.repeat)} 반복 일정</span>
+                </span>
+                <div className="grid grid-cols-2 gap-2" role="group" aria-label="수정 범위">
+                  {[
+                    { v: 'one', label: '이 날짜만' },
+                    { v: 'following', label: '앞으로 전부' },
+                  ].map((o) => (
+                    <button
+                      key={o.v}
+                      type="button"
+                      aria-pressed={form.scope === o.v}
+                      onClick={() => setScope(o.v)}
+                      className={`h-11 rounded-xl border text-sm font-semibold transition-colors ${
+                        form.scope === o.v
+                          ? 'bg-brand-500 border-brand-500 text-white'
+                          : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'
+                      }`}
+                    >
+                      {o.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-1.5 pl-1 text-xs text-gray-400">
+                  {following
+                    ? '이 날짜와 그 뒤 반복 일정이 모두 바뀌어요. 날짜는 옮길 수 없고, 참석 투표와 게스트 설정은 날짜마다 그대로예요. 따로 고친 날짜는 건드리지 않아요.'
+                    : "이 날짜만 바뀌어요. 나중에 '앞으로 전부'로 고쳐도 이 날짜는 그대로예요."}
+                </p>
+              </div>
+            )}
+
             <div>
               <Label htmlFor="date">모임 날짜 *</Label>
-              <input id="date" name="date" type="date" className={fieldBox} value={form.date} onChange={onChange} min={toDateInput(new Date())} />
+              <input id="date" name="date" type="date" className={`${fieldBox} disabled:bg-gray-100 disabled:text-gray-500`} value={form.date} onChange={onChange} min={toDateInput(new Date())} disabled={following} />
               {form.repeatOn && <p className="mt-1.5 pl-1 text-xs text-gray-400">이 날부터 반복해요.</p>}
             </div>
 
@@ -336,14 +396,44 @@ export default function ScheduleForm() {
                   </div>
                 </div>
                 <div>
-                  <label htmlFor="until" className="block text-sm font-bold text-gray-700 mb-1.5">
-                    반복 끝나는 날 *
-                  </label>
-                  <input id="until" name="until" type="date" className={fieldBox} value={form.until} onChange={onChange} min={form.date} />
+                  <span className="block text-sm font-bold text-gray-700 mb-1.5">끝나는 날</span>
+                  <div className="grid grid-cols-2 gap-2" role="group" aria-label="끝나는 날">
+                    {[
+                      { on: false, label: '계속 반복' },
+                      { on: true, label: '끝나는 날 정하기' },
+                    ].map((o) => (
+                      <button
+                        key={o.label}
+                        type="button"
+                        aria-pressed={form.untilOn === o.on}
+                        onClick={() => setForm((f) => ({ ...f, untilOn: o.on }))}
+                        className={`h-10 rounded-lg border text-sm font-semibold transition-colors ${
+                          form.untilOn === o.on
+                            ? 'bg-brand-50 border-brand-500 text-brand-600'
+                            : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'
+                        }`}
+                      >
+                        {o.label}
+                      </button>
+                    ))}
+                  </div>
+                  {form.untilOn && (
+                    <>
+                      <label htmlFor="until" className="sr-only">
+                        반복 끝나는 날
+                      </label>
+                      <input id="until" name="until" type="date" className={`${fieldBox} mt-2`} value={form.until} onChange={onChange} min={form.date} />
+                    </>
+                  )}
                 </div>
                 <p className="text-xs" data-testid="repeat-preview" aria-live="polite">
                   {preview?.error ? (
                     <span className="text-red-500">{preview.error}</span>
+                  ) : preview.endless ? (
+                    <span className="text-gray-600">
+                      앞으로 8주치 <b className="text-brand-600">{preview.dates.length}개</b>를 먼저 만들고, 그 뒤로도 계속 이어서 만들어요 · 첫 일정{' '}
+                      {shortDate(preview.dates[0])}
+                    </span>
                   ) : (
                     <span className="text-gray-600">
                       일정 <b className="text-brand-600">{preview.dates.length}개</b>가 만들어져요 · {shortDate(preview.dates[0])}
@@ -351,7 +441,9 @@ export default function ScheduleForm() {
                     </span>
                   )}
                 </p>
-                <p className="text-xs text-gray-400">날짜마다 따로 만들어져서, 하루만 시간·장소를 바꾸거나 지울 수 있어요.</p>
+                <p className="text-xs text-gray-400">
+                  날짜마다 따로 만들어져서, 하루만 시간·장소를 바꾸거나 지울 수 있어요. 그만하려면 일정 창에서 '반복 그만하기'를 눌러요.
+                </p>
               </div>
             )}
 
@@ -433,7 +525,7 @@ export default function ScheduleForm() {
               />
             </div>
 
-            {!form.repeatOn && (
+            {!form.repeatOn && !following && (
             <div>
               <Label htmlFor="deadline">투표 마감 (선택)</Label>
               <input id="deadline" name="deadline" type="datetime-local" className={fieldBox} value={form.deadline} onChange={onChange} />
@@ -443,7 +535,7 @@ export default function ScheduleForm() {
 
             {/* 게스트 필요: 그날 사람이 모자라면 비회원 게스트를 초대한다 (2026-12-20 급구 3차, 2026-12-21 이름 변경).
                 반복 일정에는 없다. 매주 필요한 게 아니라서 모자란 날의 일정 창에서 켠다. */}
-            {form.repeatOn ? (
+            {form.repeatOn || following ? (
               <p className="px-4 py-3 rounded-2xl bg-gray-100 text-xs text-gray-600">
                 게스트는 매주 필요한 게 아니라서 반복 일정에는 넣지 않아요. 사람이 모자란 날, 그 일정을 눌러 '게스트 필요'를 켜면 돼요.
               </p>

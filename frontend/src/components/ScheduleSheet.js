@@ -1,4 +1,4 @@
-import { AlarmClock, Pencil, Trash2, UserPlus, Users, Wallet } from 'lucide-react';
+import { AlarmClock, Pencil, Repeat, Trash2, UserPlus, Users, Wallet } from 'lucide-react';
 import Avatar from './Avatar';
 import GuestApplications from './GuestApplications';
 import GuestNeedToggle from './GuestNeedToggle';
@@ -6,6 +6,7 @@ import Badge from './Badge';
 import { ClockIcon, PinIcon } from './Icons';
 import { RESPONSE_META, statusBadge } from './ScheduleCard';
 import { formatDate, formatTimeRange, parseLocal, formatTime, won } from '../utils/datetime';
+import { repeatLabel, shortDate } from '../utils/repeat';
 
 const VOTE_ORDER = ['attend', 'maybe', 'absent'];
 const VOTE_ACTIVE = {
@@ -28,6 +29,7 @@ function InfoLine({ icon, children }) {
  * '게스트 필요'(비회원 게스트, 예전 이름 급구) 중이거나 확정된 게스트가 있으면 게스트 칸을 보여 주고,
  * 운영진(canManage)에게는 승인 대기 신청의 승인·거절을 보여 준다. 처리 후 onGuestChanged(message) 를 부른다.
  * 운영진에게는 시작 전 일정마다 게스트 칸이 보이고, 여기서 그 날짜만 '게스트 필요'를 켜고 끈다(2026-12-21).
+ * 반복으로 만든 일정이면 반복 규칙을 한 줄로 보여 주고, 운영진에게는 '반복 그만하기'(onStopRepeat)를 보여 준다.
  */
 export default function ScheduleSheet({
   schedule: s,
@@ -38,6 +40,7 @@ export default function ScheduleSheet({
   onVote,
   onEdit,
   onDelete,
+  onStopRepeat,
   onGuestChanged,
   onAuthError,
 }) {
@@ -102,6 +105,26 @@ export default function ScheduleSheet({
       <h2 id="schedule-sheet-title" className="mt-2 text-xl font-bold text-gray-900">
         {s.title}
       </h2>
+      {s.repeat && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="repeat-info">
+          <p className="flex items-center gap-1 text-xs text-gray-500">
+            <Repeat className="w-3.5 h-3.5 text-brand-500" aria-hidden="true" />
+            {repeatLabel(s.repeat)} 반복
+            {s.repeat.until ? ` · ${shortDate(s.repeat.until)}까지` : ''}
+            {!s.repeat.active && ' · 반복 그만둠'}
+            {s.repeat.custom && ' · 이 날짜만 바꿈'}
+          </p>
+          {canManage && s.repeat.active && onStopRepeat && (
+            <button
+              type="button"
+              onClick={() => onStopRepeat(s)}
+              className="h-7 px-2.5 rounded-lg border border-gray-200 text-[11px] font-semibold text-gray-600 hover:bg-gray-50"
+            >
+              반복 그만하기
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="mt-4 p-4 rounded-2xl bg-gray-50 border border-gray-100 space-y-2.5">
         <InfoLine icon={<ClockIcon className="w-4 h-4" />}>

@@ -7,6 +7,8 @@
  */
 export const MAX_REPEAT_DAYS = 183; // 약 6개월
 export const MAX_REPEAT_COUNT = 60;
+/** 끝나는 날 없는 반복은 앞으로 8주치를 먼저 만들고 서버가 매일 이어서 채운다 (2026-12-21) */
+export const REPEAT_HORIZON_DAYS = 56;
 export const WEEKDAY_LABELS = ['일', '월', '화', '수', '목', '금', '토'];
 /** 요일 버튼 순서: 월 ~ 일 */
 export const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
@@ -60,6 +62,24 @@ export function expandRepeatDates(startDate, { weekdays = [], intervalWeeks = 1,
     return { error: `반복 일정은 한 번에 ${MAX_REPEAT_COUNT}개까지만 만들 수 있어요. 지금 조건이면 ${dates.length}개예요.` };
   }
   return { dates };
+}
+
+/**
+ * 화면 미리보기: 끝나는 날이 있으면 그날까지 전부, 없으면(until 이 비어 있으면) 처음 만들어질 8주치.
+ * 반환: { dates, endless } | { error }
+ */
+export function previewRepeat(startDate, { weekdays = [], intervalWeeks = 1, until } = {}) {
+  if (until) return { ...expandRepeatDates(startDate, { weekdays, intervalWeeks, until }), endless: false };
+  const end = addDays(startDate, REPEAT_HORIZON_DAYS - 1);
+  if (!end) return { error: '모임 날짜를 올바르게 입력해 주세요.' };
+  return { ...expandRepeatDates(startDate, { weekdays, intervalWeeks, until: end }), endless: true };
+}
+
+/** 반복 규칙 한 줄: '매주 화·목' / '격주 토' */
+export function repeatLabel(repeat) {
+  if (!repeat) return '';
+  const days = WEEKDAY_ORDER.filter((d) => (repeat.weekdays || []).includes(d)).map((d) => WEEKDAY_LABELS[d]);
+  return `${repeat.interval_weeks === 2 ? '격주' : '매주'} ${days.join('·')}`;
 }
 
 /** '2026-12-22' → '12월 22일 (화)' */

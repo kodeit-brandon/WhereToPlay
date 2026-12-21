@@ -43,7 +43,16 @@ export async function pickVenues({ q, sport, near, limit } = {}) {
   return { venues: res.data, truncated: res.headers?.['x-venues-truncated'] === '1' };
 }
 
-/** 일정 수정 (회장·일정 관리 운영진) → { message, schedule } */
+/** 반복 그만하기 (회장·일정 관리 운영진) → { message, removed, kept } */
+export async function stopRepeat(repeatId) {
+  const res = await axios.post(`${API_BASE}/api/schedule-repeats/${repeatId}/stop`, {}, auth());
+  return res.data;
+}
+
+/**
+ * 일정 수정 (회장·일정 관리 운영진) → { message, schedule }
+ * 반복으로 만든 일정이면 body.scope: 'one'(이 날짜만, 기본) | 'following'(앞으로 전부)
+ */
 export async function updateSchedule(scheduleId, body) {
   const res = await axios.put(`${API_BASE}/api/schedules/${scheduleId}`, body, auth());
   return res.data;

@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { List, MapPin, MapPinPlus, Sparkles } from 'lucide-react';
+import { ChevronDown, List, MapPin, MapPinPlus, Sparkles } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
 import LocationPicker from '../components/LocationPicker';
@@ -146,6 +146,8 @@ export default function ClubCreate() {
   });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  // 정원·월 회비는 처음 만드는 사람에게 부담이라 '선택 정보'로 접어 둔다 (2026-12-21, 브랜든)
+  const [extraOpen, setExtraOpen] = useState(false);
 
   const onChange = (e) => setForm((f) => ({ ...f, [e.target.name]: e.target.value }));
   const onLocation = useCallback(({ lat, lng }) => setForm((f) => ({ ...f, lat, lng })), []);
@@ -324,8 +326,35 @@ export default function ClubCreate() {
             <div className="grid grid-cols-2 gap-3">
               <TextField id="skillLevel" name="skillLevel" label="실력" placeholder="예) 초보~중수" maxLength={20} value={form.skillLevel} onChange={onChange} />
               <TextField id="activityTime" name="activityTime" label="주 활동 시간" placeholder="예) 매주 토 오전" maxLength={30} value={form.activityTime} onChange={onChange} />
-              <TextField id="maxMembers" name="maxMembers" type="number" inputMode="numeric" min={2} max={999} label="정원 (명)" placeholder="제한 없음" value={form.maxMembers} onChange={onChange} />
-              <TextField id="monthlyFee" name="monthlyFee" type="number" inputMode="numeric" min={0} step={1000} label="월 회비 (원)" placeholder="0" value={form.monthlyFee} onChange={onChange} />
+            </div>
+
+            {/* 선택 정보: 정원·월 회비. 비워 두면 동호회 화면에 '제한 없음'·'회비 없음'으로 보인다 */}
+            <div className="rounded-2xl bg-white border border-gray-200">
+              <button
+                type="button"
+                onClick={() => setExtraOpen((o) => !o)}
+                aria-expanded={extraOpen}
+                aria-controls="club-extra-info"
+                className="w-full flex items-center justify-between gap-2 px-4 py-3 text-left"
+              >
+                <span>
+                  <span className="block text-sm font-bold text-gray-700">선택 정보</span>
+                  <span className="block text-xs text-gray-400">
+                    {extraOpen
+                      ? '비워 두면 정원은 제한 없음, 회비는 회비 없음으로 보여요.'
+                      : `정원 ${form.maxMembers ? `${form.maxMembers}명` : '제한 없음'} · ${
+                          Number(form.monthlyFee) > 0 ? `월 ${Number(form.monthlyFee).toLocaleString()}원` : '회비 없음'
+                        }`}
+                  </span>
+                </span>
+                <ChevronDown className={`w-5 h-5 text-gray-400 transition-transform ${extraOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
+              </button>
+              {extraOpen && (
+                <div id="club-extra-info" className="grid grid-cols-2 gap-3 px-4 pb-4">
+                  <TextField id="maxMembers" name="maxMembers" type="number" inputMode="numeric" min={2} max={999} label="정원 (명)" placeholder="제한 없음" value={form.maxMembers} onChange={onChange} />
+                  <TextField id="monthlyFee" name="monthlyFee" type="number" inputMode="numeric" min={0} step={1000} label="월 회비 (원)" placeholder="회비 없음" value={form.monthlyFee} onChange={onChange} />
+                </div>
+              )}
             </div>
           </section>
 

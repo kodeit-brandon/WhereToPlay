@@ -6,7 +6,7 @@ import BottomSheet from '../components/BottomSheet';
 import ScheduleCard from '../components/ScheduleCard';
 import ScheduleSheet from '../components/ScheduleSheet';
 import { VenuePendingBanner } from '../components/VenuePendingNotice';
-import { deleteSchedule, fetchClubSchedules, fetchSchedule, voteSchedule } from '../api/schedules';
+import { deleteSchedule, fetchClubSchedules, fetchSchedule, stopRepeat, voteSchedule } from '../api/schedules';
 import { leaveClub } from '../api/clubs';
 import { errorMessage } from '../api/auth';
 import { useAuth } from '../auth/AuthContext';
@@ -143,6 +143,26 @@ export default function ClubDetail() {
       setToast(res.message);
     } catch (err) {
       const msg = handleError(err, '일정을 삭제하지 못했어요.');
+      if (msg) window.alert(msg);
+    }
+  };
+
+  // 회장·일정 관리 운영진: 반복 그만하기 → 손대지 않은 앞날짜는 지워지므로 목록을 다시 받는다
+  const onStopRepeat = async (s) => {
+    if (
+      !window.confirm(
+        "이 반복을 그만할까요?\n앞으로의 날짜 중 아무도 응답하지 않은 일정은 지워져요. 참석 투표·게스트가 있거나 따로 고친 날짜는 남아요."
+      )
+    )
+      return;
+    try {
+      const res = await stopRepeat(s.repeat.id);
+      setOpenId(null);
+      setToast(res.message);
+      const fresh = await fetchClubSchedules(clubId, scope);
+      setData(fresh);
+    } catch (err) {
+      const msg = handleError(err, '반복을 그만하지 못했어요.');
       if (msg) window.alert(msg);
     }
   };
@@ -318,6 +338,7 @@ export default function ClubDetail() {
             onVote={onVote}
             onEdit={onEditSchedule}
             onDelete={onDeleteSchedule}
+            onStopRepeat={onStopRepeat}
             onGuestChanged={onGuestChanged}
             onAuthError={logout}
           />

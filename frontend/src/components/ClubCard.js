@@ -51,7 +51,7 @@ export default function ClubCard({ club, sport, joining = false, highlight = fal
   const onClick = () => (closed ? onContact(club) : onJoin(club));
   const memberText = club.max_members
     ? `${club.member_count} / ${club.max_members}명`
-    : `${club.member_count}명`;
+    : `${club.member_count}명 · 정원 제한 없음`;
 
   return (
     <li

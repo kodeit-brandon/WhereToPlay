@@ -2,6 +2,28 @@
 
 최신 기록이 맨 위에 온다. 작업 규칙은 `RULES.md`를 본다.
 
+## 2026-12-21 (브랜든 요청, 오후 작업)
+- 한 일: 끝나는 날 없는 반복 일정, 동호회 만들기 '선택 정보'. 브랜든이 밤 작업 대신 바로 해 달라고 했다.
+  - 서버: 반복 규칙을 `schedule_repeats` 에 저장(마이그레이션 `004_schedule_repeats.sql`, `schedules` 에 `repeat_id`·`repeat_date`·`repeat_custom` 추가). `repeat.until` 을 빼면 끝없이 반복한다. `lib/repeatFill.js` 가 앞으로 8주치(56일)를 채운다: 반복을 만들 때 바로, 서버를 켤 때 한 번, 그 뒤 6시간마다(`server.js`), 또는 `npm run repeats:fill`. `generated_until` 뒤의 날짜만 만들어서 지운 날짜는 다시 생기지 않고, `(repeat_id, repeat_date)` UNIQUE 라 두 번 돌려도 겹치지 않는다. 지난 날짜·시각은 만들지 않는다. 끝나는 날이 있는 반복도 규칙을 저장하고 예전처럼 끝나는 날까지 한 번에 만든다(6개월·60개 한도 그대로).
+  - `POST /api/schedule-repeats/:id/stop` 반복 그만하기: 더 만들지 않고, 앞으로의 날짜 중 참석 투표·게스트 신청·게스트 필요가 없고 따로 고치지 않은 일정은 지운다. 나머지는 남긴다(`{ removed, kept }`).
+  - `PUT /api/schedules/:id` 에 `scope`: `one`(기본, 이 날짜만 → `repeat_custom=1`) / `following`(이 날짜부터 뒤의 시작 전 날짜 + 규칙을 바꿈, 따로 고친 날짜는 건너뜀). following 은 날짜 이동·투표 마감 400, 어느 날짜든 이미 잡힌 인원보다 정원을 줄이면 400, guest_slots 는 무시.
+  - 일정 응답에 `repeat: { id, weekdays, interval_weeks, until, active, custom }`. 동호회 폐쇄 때 반복 규칙도 지운다.
+  - 화면: 일정 양식 반복의 '끝나는 날'이 '계속 반복'(기본) / '끝나는 날 정하기'. 계속 반복이면 "앞으로 8주치 N개를 먼저 만들고, 그 뒤로도 계속 이어서 만들어요" 미리보기. 반복 일정 수정 화면에 '수정 범위: 이 날짜만 / 앞으로 전부'(앞으로 전부면 날짜 잠금, 투표 마감·게스트 칸 숨김). 일정 창에 "매주 화·목 반복" 한 줄과 운영진용 '반복 그만하기'(확인창).
+  - 동호회 만들기(`pages/ClubCreate.js`): 정원·월 회비를 접힌 '선택 정보'로 옮겼다(접힌 상태에서 "정원 제한 없음 · 회비 없음" 요약). 동호회 카드에서 정원이 없으면 "N명 · 정원 제한 없음"(회비 없음은 원래 있었다).
+- 이유: 브랜든 요청(2026-12-21). 주 2회 정기 모임 동호회는 한 번 만들면 다시 손대지 않아야 한다.
+- 변경 파일: backend/migrations/004_schedule_repeats.sql(신규), backend/lib/repeat.js·repeatFill.js(신규)·schedules.js, backend/routes/schedules.js, backend/server.js, backend/setup_db.js, backend/fill_repeats.js(신규), backend/package.json, backend/tests/scheduleRepeatEndless.test.js(신규), frontend/src/pages/ScheduleForm.js·ClubDetail.js·ClubCreate.js, frontend/src/components/ScheduleSheet.js·ClubCard.js, frontend/src/api/schedules.js, frontend/src/utils/repeat.js·repeat.test.js, frontend/src/App.test.js, docs/PLANNING.md
+- 테스트: 통과 — 백엔드 390개(신규 10), 프론트엔드 169개(신규 8). 프론트엔드 빌드(`CI=true npm run build`)도 통과.
+- 로컬에서 할 일: `cd backend && npm run db:migrate` (004 적용, 데이터는 그대로).
+- 다음 할 일: 이전 회차와 같다(2단계 '동호회 활동 지표'부터 권함).
+- 결정 필요: 없음(아래 기본값은 쉽게 바꿀 수 있다)
+  - 미리 만들어 두는 기간 8주(`REPEAT_HORIZON_DAYS`), 서버 채우기 간격 6시간(`FILL_INTERVAL_MS`).
+  - 새 반복의 기본은 '계속 반복'.
+  - 반복 그만하기 때 손이 간 날짜(응답·게스트·따로 고침)는 남긴다.
+  - 앞으로 전부 수정은 따로 고친 날짜를 건너뛴다.
+- 제안:
+  - 배포 호스팅은 늘 켜진 서버여야 한다(잠드는 호스팅이면 `npm run repeats:fill` cron). 기획서 '출시 전 확인'에 적었다.
+  - 요일·주기를 바꾸는 수정은 지금은 '그만하고 새로 만들기'다. 자주 필요하면 '앞으로 전부'에서 요일 변경을 받게 늘릴 수 있다.
+
 ## 2026-12-21 (브랜든 요청, 낮 작업)
 - 한 일: 반복 일정과 '게스트 필요'. 브랜든이 밤 작업 대신 바로 해 달라고 했다.
   - 반복 일정 서버: `POST /api/clubs/:clubId/schedules` 에 `repeat: { weekdays: [0~6], interval_weeks: 1|2, until: 'YYYY-MM-DD' }` 를 주면 `start_at` 의 날짜부터 끝나는 날까지 고른 요일마다 같은 시각·내용으로 일정을 하나씩 만든다(한 트랜잭션, 하나라도 실패하면 하나도 안 만든다). 응답은 `{ message, count, schedule_ids, schedule: 첫 일정 }`. 반복 묶음은 따로 저장하지 않아 DB 구조는 그대로다(마이그레이션 없음). 날짜 계산은 `backend/lib/repeat.js`.

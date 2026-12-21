@@ -10,6 +10,7 @@ import { toDateInput } from '../utils/datetime';
 import { PinIcon } from '../components/Icons';
 import { SportIconTile } from '../components/SportIcon';
 import VenueSearchPicker from '../components/VenueSearchPicker';
+import { WEEKDAY_LABELS, WEEKDAY_ORDER, addDays, expandRepeatDates, shortDate, weekdayOf } from '../utils/repeat';
 
 const fieldBox =
   'w-full px-4 py-3 min-h-[52px] rounded-xl bg-white text-[15px] text-gray-900 placeholder-gray-400 border border-gray-200 outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10';
@@ -32,17 +33,24 @@ function validate(f) {
   if (f.capacity && (!Number.isInteger(Number(f.capacity)) || Number(f.capacity) < 1 || Number(f.capacity) > 999))
     return '정원은 1~999명 사이로 입력해 주세요.';
   if (f.fee && (!Number.isInteger(Number(f.fee)) || Number(f.fee) < 0)) return '참가비는 0원 이상의 숫자로 입력해 주세요.';
+  // 반복 일정에는 게스트·투표 마감을 정하지 않는다 (날짜마다 일정 창에서 게스트 필요를 켠다)
+  if (f.repeatOn) return repeatPreview(f).error || '';
   if (f.guestOn) {
     const n = Number(f.guestSlots);
-    if (!f.guestSlots || !Number.isInteger(n) || n < 1 || n > 99) return '급구 인원은 1~99명 사이로 입력해 주세요.';
-    if (f.capacity && n > Number(f.capacity)) return '급구 인원은 정원보다 많을 수 없어요.';
-    if (n < f.guestApproved) return `급구로 이미 ${f.guestApproved}명이 확정됐어요. ${f.guestApproved}명 이상으로 정해 주세요.`;
+    if (!f.guestSlots || !Number.isInteger(n) || n < 1 || n > 99) return '게스트 인원은 1~99명 사이로 입력해 주세요.';
+    if (f.capacity && n > Number(f.capacity)) return '게스트 인원은 정원보다 많을 수 없어요.';
+    if (n < f.guestApproved) return `게스트가 이미 ${f.guestApproved}명 확정됐어요. ${f.guestApproved}명 이상으로 정해 주세요.`;
   }
   if (f.deadline) {
     const d = new Date(f.deadline);
     if (d <= new Date() || d > start) return '투표 마감은 지금 이후, 모임 시작 전이어야 해요.';
   }
   return '';
+}
+
+/** 반복 조건 → 만들어질 날짜 (서버와 같은 규칙, utils/repeat.js) */
+function repeatPreview(f) {
+  return expandRepeatDates(f.date, { weekdays: f.weekdays, intervalWeeks: f.intervalWeeks, until: f.until });
 }
 
 /** 서버 일정(현지 시각 'YYYY-MM-DD HH:MM:SS') → 폼 값 */
@@ -65,16 +73,20 @@ function scheduleToForm(s) {
 }
 
 /**
- * 급구 칸 → API 의 guest_slots
- * 켜면 인원(숫자). 끄면 수정할 때 원래 급구 중이었던 일정만 null(끄기)을 보내고,
- * 원래 급구가 아니었으면 키를 보내지 않는다(서버는 키가 없으면 그대로 둔다).
+ * '게스트 필요' 칸 → API 의 guest_slots
+ * 켜면 인원(숫자). 끄면 수정할 때 원래 게스트를 받던 일정만 null(끄기)을 보내고,
+ * 원래 게스트를 받지 않았으면 키를 보내지 않는다(서버는 키가 없으면 그대로 둔다).
  */
 function guestSlotsBody(f) {
   if (f.guestOn) return Number(f.guestSlots);
   return f.guestWasOn ? null : undefined;
 }
 
-/** 새 일정 만들기 + 일정 수정 (scheduleId 가 있으면 수정 모드) */
+/**
+ * 새 일정 만들기 + 일정 수정 (scheduleId 가 있으면 수정 모드)
+ * 새 일정은 '한 번만'(날짜 하나) 또는 '반복'(요일 여러 개, 매주·격주, 끝나는 날)을 고른다 (2026-12-21).
+ * 반복이면 서버가 날짜마다 일정을 따로 만들고, 수정은 날짜 하나씩 한다.
+ */
 export default function ScheduleForm() {
   const { clubId, scheduleId } = useParams();
   const isEdit = Boolean(scheduleId);
@@ -97,10 +109,14 @@ export default function ScheduleForm() {
     fee: '',
     deadline: '',
     description: '',
-    guestOn: false, // 급구(비회원 모집) 켜기
+    guestOn: false, // '게스트 필요'(비회원 게스트 초대) 켜기
     guestSlots: '',
-    guestApproved: 0, // 이미 확정된 급구 게스트 수 (수정할 때)
-    guestWasOn: false, // 수정 전 일정이 급구 중이었는지
+    guestApproved: 0, // 이미 확정된 게스트 수 (수정할 때)
+    guestWasOn: false, // 수정 전 일정이 게스트를 받고 있었는지
+    repeatOn: false, // 반복 일정 (새 일정만)
+    weekdays: [], // 반복 요일 0 일 ~ 6 토
+    intervalWeeks: 1, // 1 매주, 2 격주
+    until: '', // 반복 끝나는 날 'YYYY-MM-DD'
   });
 
   useEffect(() => {
@@ -134,6 +150,27 @@ export default function ScheduleForm() {
 
   const onChange = (e) => setForm((f) => ({ ...f, [e.target.name]: e.target.value }));
 
+  // 한 번만 ↔ 반복. 반복을 처음 켜면 모임 날짜의 요일과 8주 뒤 끝나는 날을 채워 둔다
+  const setRepeat = (on) =>
+    setForm((f) => {
+      if (!on) return { ...f, repeatOn: false };
+      const wd = weekdayOf(f.date);
+      return {
+        ...f,
+        repeatOn: true,
+        weekdays: f.weekdays.length ? f.weekdays : wd == null ? [] : [wd],
+        until: f.until || (f.date ? addDays(f.date, 55) : ''),
+      };
+    });
+
+  const toggleWeekday = (d) =>
+    setForm((f) => ({
+      ...f,
+      weekdays: f.weekdays.includes(d) ? f.weekdays.filter((x) => x !== d) : [...f.weekdays, d].sort(),
+    }));
+
+  const preview = form.repeatOn ? repeatPreview(form) : null;
+
   const onSubmit = async (e) => {
     e.preventDefault();
     const msg = validate(form);
@@ -153,15 +190,22 @@ export default function ScheduleForm() {
       rsvp_deadline: form.deadline || undefined,
       description: form.description.trim() || undefined,
     };
-    const guestSlots = guestSlotsBody(form);
-    if (guestSlots !== undefined) body.guest_slots = guestSlots;
+    if (form.repeatOn) {
+      // 반복 일정: 게스트·투표 마감 없이 요일·주기·끝나는 날만 보낸다
+      delete body.rsvp_deadline;
+      body.repeat = { weekdays: form.weekdays, interval_weeks: form.intervalWeeks, until: form.until };
+    } else {
+      const guestSlots = guestSlotsBody(form);
+      if (guestSlots !== undefined) body.guest_slots = guestSlots;
+    }
     try {
       if (isEdit) {
         await updateSchedule(scheduleId, body);
         navigate(`/clubs/${clubId}`, { replace: true, state: { toast: '일정을 수정했어요 ✏️' } });
       } else {
-        await createSchedule(clubId, body);
-        navigate(`/clubs/${clubId}`, { replace: true, state: { toast: '새 일정이 등록되었어요 🎉' } });
+        const res = await createSchedule(clubId, body);
+        const toast = form.repeatOn ? `반복 일정 ${res?.count ?? ''}개가 등록되었어요 🎉` : '새 일정이 등록되었어요 🎉';
+        navigate(`/clubs/${clubId}`, { replace: true, state: { toast } });
       }
     } catch (err) {
       if (err?.response?.status === 401) {
@@ -210,10 +254,106 @@ export default function ScheduleForm() {
               onChange={onChange}
             />
 
+            {/* 한 번만 / 반복 (새 일정만). 등산처럼 그때그때 정하는 동호회는 한 번만, 정기 모임은 반복 */}
+            {!isEdit && (
+              <div>
+                <span className="block text-sm font-bold text-gray-700 mb-1.5 pl-1">일정 방식</span>
+                <div className="grid grid-cols-2 gap-2" role="group" aria-label="일정 방식">
+                  {[
+                    { on: false, label: '한 번만' },
+                    { on: true, label: '반복' },
+                  ].map((o) => (
+                    <button
+                      key={o.label}
+                      type="button"
+                      aria-pressed={form.repeatOn === o.on}
+                      onClick={() => setRepeat(o.on)}
+                      className={`h-11 rounded-xl border text-sm font-semibold transition-colors ${
+                        form.repeatOn === o.on
+                          ? 'bg-brand-500 border-brand-500 text-white'
+                          : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50'
+                      }`}
+                    >
+                      {o.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div>
               <Label htmlFor="date">모임 날짜 *</Label>
               <input id="date" name="date" type="date" className={fieldBox} value={form.date} onChange={onChange} min={toDateInput(new Date())} />
+              {form.repeatOn && <p className="mt-1.5 pl-1 text-xs text-gray-400">이 날부터 반복해요.</p>}
             </div>
+
+            {form.repeatOn && (
+              <div className="p-4 rounded-2xl bg-white border border-gray-200 space-y-4" data-testid="repeat-section">
+                <div>
+                  <span className="block text-sm font-bold text-gray-700 mb-1.5">반복 요일 *</span>
+                  <div className="grid grid-cols-7 gap-1.5" role="group" aria-label="반복 요일">
+                    {WEEKDAY_ORDER.map((d) => {
+                      const on = form.weekdays.includes(d);
+                      return (
+                        <button
+                          key={d}
+                          type="button"
+                          aria-pressed={on}
+                          onClick={() => toggleWeekday(d)}
+                          className={`h-10 rounded-lg border text-sm font-semibold transition-colors ${
+                            on
+                              ? 'bg-brand-500 border-brand-500 text-white'
+                              : `bg-white border-gray-200 hover:bg-gray-50 ${d === 0 ? 'text-red-500' : 'text-gray-600'}`
+                          }`}
+                        >
+                          {WEEKDAY_LABELS[d]}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div>
+                  <span className="block text-sm font-bold text-gray-700 mb-1.5">주기</span>
+                  <div className="grid grid-cols-2 gap-2" role="group" aria-label="반복 주기">
+                    {[
+                      { v: 1, label: '매주' },
+                      { v: 2, label: '격주' },
+                    ].map((o) => (
+                      <button
+                        key={o.v}
+                        type="button"
+                        aria-pressed={form.intervalWeeks === o.v}
+                        onClick={() => setForm((f) => ({ ...f, intervalWeeks: o.v }))}
+                        className={`h-10 rounded-lg border text-sm font-semibold transition-colors ${
+                          form.intervalWeeks === o.v
+                            ? 'bg-brand-50 border-brand-500 text-brand-600'
+                            : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'
+                        }`}
+                      >
+                        {o.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <label htmlFor="until" className="block text-sm font-bold text-gray-700 mb-1.5">
+                    반복 끝나는 날 *
+                  </label>
+                  <input id="until" name="until" type="date" className={fieldBox} value={form.until} onChange={onChange} min={form.date} />
+                </div>
+                <p className="text-xs" data-testid="repeat-preview" aria-live="polite">
+                  {preview?.error ? (
+                    <span className="text-red-500">{preview.error}</span>
+                  ) : (
+                    <span className="text-gray-600">
+                      일정 <b className="text-brand-600">{preview.dates.length}개</b>가 만들어져요 · {shortDate(preview.dates[0])}
+                      {preview.dates.length > 1 && ` ~ ${shortDate(preview.dates[preview.dates.length - 1])}`}
+                    </span>
+                  )}
+                </p>
+                <p className="text-xs text-gray-400">날짜마다 따로 만들어져서, 하루만 시간·장소를 바꾸거나 지울 수 있어요.</p>
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -293,13 +433,21 @@ export default function ScheduleForm() {
               />
             </div>
 
+            {!form.repeatOn && (
             <div>
               <Label htmlFor="deadline">투표 마감 (선택)</Label>
               <input id="deadline" name="deadline" type="datetime-local" className={fieldBox} value={form.deadline} onChange={onChange} />
               <p className="mt-1.5 pl-1 text-xs text-gray-400">비워두면 모임 시작 전까지 투표할 수 있어요.</p>
             </div>
+            )}
 
-            {/* 급구: 모자란 인원을 비회원 게스트로 모집 (2026-12-20 급구 3차) */}
+            {/* 게스트 필요: 그날 사람이 모자라면 비회원 게스트를 초대한다 (2026-12-20 급구 3차, 2026-12-21 이름 변경).
+                반복 일정에는 없다. 매주 필요한 게 아니라서 모자란 날의 일정 창에서 켠다. */}
+            {form.repeatOn ? (
+              <p className="px-4 py-3 rounded-2xl bg-gray-100 text-xs text-gray-600">
+                게스트는 매주 필요한 게 아니라서 반복 일정에는 넣지 않아요. 사람이 모자란 날, 그 일정을 눌러 '게스트 필요'를 켜면 돼요.
+              </p>
+            ) : (
             <div className="p-4 rounded-2xl bg-white border border-gray-200">
               <label htmlFor="guestOn" className="flex items-start gap-3 cursor-pointer">
                 <input
@@ -314,9 +462,9 @@ export default function ScheduleForm() {
                   }}
                 />
                 <span>
-                  <span className="block text-sm font-bold text-gray-700">급구로 게스트 모집</span>
+                  <span className="block text-sm font-bold text-gray-700">게스트 필요</span>
                   <span className="block mt-0.5 text-xs text-gray-500">
-                    켜면 회원이 아닌 사람도 홈의 '게스트 모집'에서 이 일정을 보고 참여를 신청할 수 있어요. 운영진이 승인해야 확정돼요.
+                    사람이 모자란 날 켜요. 회원이 아닌 사람도 홈의 '게스트 모집'에서 이 일정을 보고 참여를 신청할 수 있어요. 운영진이 승인해야 확정돼요.
                   </span>
                 </span>
               </label>
@@ -329,7 +477,7 @@ export default function ScheduleForm() {
                     inputMode="numeric"
                     min={1}
                     max={99}
-                    label="급구 인원 (명)"
+                    label="게스트 인원 (명)"
                     placeholder="예) 2"
                     value={form.guestSlots}
                     onChange={onChange}
@@ -341,9 +489,10 @@ export default function ScheduleForm() {
                 </div>
               )}
               {!form.guestOn && form.guestWasOn && form.guestApproved > 0 && (
-                <p className="mt-2 text-xs text-gray-500">급구를 꺼도 이미 확정된 게스트 {form.guestApproved}명은 그대로 참여해요.</p>
+                <p className="mt-2 text-xs text-gray-500">'게스트 필요'를 꺼도 이미 확정된 게스트 {form.guestApproved}명은 그대로 참여해요.</p>
               )}
             </div>
+            )}
 
             <div>
               <Label htmlFor="description">설명 (선택)</Label>

@@ -26,7 +26,7 @@ function MeetupCard({ meetup }) {
           </span>
           {meetup.isGuest && (
             <span className="absolute top-2 right-2 text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-400 text-gray-900">
-              급구
+              게스트 필요
             </span>
           )}
           <span className="absolute bottom-2 right-2 text-[11px] font-medium text-white bg-black/30 rounded-full px-2 py-0.5">

@@ -26,7 +26,7 @@ function InfoRow({ Icon, children }) {
 }
 
 /**
- * 동호회 급구 안내·참여 신청 (비회원용, 2026-12-19 급구 2차)
+ * 동호회 게스트 참여 안내·신청 (비회원용, 2026-12-19 급구 2차, 2026-12-21 '게스트 필요'로 이름 변경)
  * GET /api/schedules/:id/guest 로 안내와 내 신청을 받고, 신청·취소한 뒤 다시 불러온다.
  */
 export default function GuestApply() {

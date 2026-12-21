@@ -5,7 +5,7 @@ import { decideGuestApplication, fetchGuestApplications } from '../api/scheduleG
 import { errorMessage } from '../api/auth';
 
 /**
- * 일정 바텀시트 안의 급구 신청 관리 (회장·일정 관리 운영진 전용, 2026-12-20 급구 3차)
+ * 일정 바텀시트 안의 게스트 신청 관리 (회장·일정 관리 운영진 전용, 2026-12-20 급구 3차)
  * 승인 대기 신청을 불러와 승인·거절한다. 처리하면 onChanged() 로 일정 상세를 다시 받게 한다
  * (확정 인원·정원 마감 표시가 바뀌므로).
  *
@@ -23,7 +23,7 @@ export default function GuestApplications({ scheduleId, disabled, onChanged, onA
       .then((res) => setApps(res.applications))
       .catch((err) => {
         if (err?.response?.status === 401) onAuthError?.();
-        else setError(errorMessage(err, '급구 신청 목록을 불러오지 못했어요.'));
+        else setError(errorMessage(err, '게스트 신청 목록을 불러오지 못했어요.'));
         setApps([]);
       });
   }, [scheduleId, onAuthError]);
@@ -66,7 +66,7 @@ export default function GuestApplications({ scheduleId, disabled, onChanged, onA
       {apps.length === 0 ? (
         <p className="mt-2 py-4 text-center text-sm text-gray-400 bg-gray-50 rounded-2xl">새 참여 신청이 없어요.</p>
       ) : (
-        <ul className="mt-2 space-y-2" aria-label="급구 신청 목록">
+        <ul className="mt-2 space-y-2" aria-label="게스트 신청 목록">
           {apps.map((a) => (
             <li key={a.id} className="flex items-center gap-3 p-3 rounded-2xl bg-white border border-gray-100">
               <Avatar src={a.user.profile_image} name={a.user.nickname} size="w-9 h-9 text-sm" />

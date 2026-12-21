@@ -1,6 +1,7 @@
 import { AlarmClock, Pencil, Trash2, UserPlus, Users, Wallet } from 'lucide-react';
 import Avatar from './Avatar';
 import GuestApplications from './GuestApplications';
+import GuestNeedToggle from './GuestNeedToggle';
 import Badge from './Badge';
 import { ClockIcon, PinIcon } from './Icons';
 import { RESPONSE_META, statusBadge } from './ScheduleCard';
@@ -24,8 +25,9 @@ function InfoLine({ icon, children }) {
 
 /**
  * 일정 상세 + 투표 + 참석자 명단 (BottomSheet 안에 들어가는 내용)
- * 급구(비회원 모집) 중이거나 확정된 게스트가 있으면 급구 칸을 보여 주고,
+ * '게스트 필요'(비회원 게스트, 예전 이름 급구) 중이거나 확정된 게스트가 있으면 게스트 칸을 보여 주고,
  * 운영진(canManage)에게는 승인 대기 신청의 승인·거절을 보여 준다. 처리 후 onGuestChanged(message) 를 부른다.
+ * 운영진에게는 시작 전 일정마다 게스트 칸이 보이고, 여기서 그 날짜만 '게스트 필요'를 켜고 끈다(2026-12-21).
  */
 export default function ScheduleSheet({
   schedule: s,
@@ -56,8 +58,11 @@ export default function ScheduleSheet({
   const showList = voted || canSeeList;
   const guest = s.guest || { slots: null, approved: 0, pending: 0, open: false };
   const guestList = s.attendees?.guests || [];
-  // 급구를 끈 뒤에도 확정된 게스트나 남은 신청이 있으면 칸을 남긴다
-  const showGuest = guest.slots != null || guest.approved > 0 || (canManage && guest.pending > 0);
+  // 게스트 필요를 끈 뒤에도 확정된 게스트나 남은 신청이 있으면 칸을 남긴다
+  const hasGuestInfo = guest.slots != null || guest.approved > 0 || (canManage && guest.pending > 0);
+  // 운영진은 시작 전 일정이면 언제든 '게스트 필요'를 켤 수 있다
+  const canToggleGuest = canManage && s.close_reason !== 'started';
+  const showGuest = hasGuestInfo || canToggleGuest;
 
   let notice = null;
   if (s.close_reason === 'started') notice = '이미 시작했거나 지난 일정이라 투표할 수 없어요.';
@@ -179,23 +184,23 @@ export default function ScheduleSheet({
         )}
       </div>
 
-      {/* 급구(비회원 게스트) */}
+      {/* 게스트 필요(비회원 게스트) */}
       {showGuest && (
         <div className="mt-6" data-testid="guest-section">
           <h3 className="flex items-center gap-1.5 text-[15px] font-bold text-gray-900">
             <UserPlus className="w-4 h-4 text-brand-600" aria-hidden="true" />
-            급구 게스트
+            게스트
             <span className="text-brand-600">{guest.approved}</span>
             {guest.slots != null && <span className="text-gray-400"> / {guest.slots}</span>}
             {guest.slots == null ? (
-              <span className="ml-1 px-1.5 py-0.5 rounded-md bg-gray-100 text-[11px] font-semibold text-gray-500">급구 끔</span>
+              <span className="ml-1 px-1.5 py-0.5 rounded-md bg-gray-100 text-[11px] font-semibold text-gray-500">게스트 필요 꺼짐</span>
             ) : guest.open ? (
               <span className="ml-1 px-1.5 py-0.5 rounded-md bg-orange-50 text-[11px] font-semibold text-orange-600">모집중</span>
             ) : (
               <span className="ml-1 px-1.5 py-0.5 rounded-md bg-gray-100 text-[11px] font-semibold text-gray-500">모집 마감</span>
             )}
           </h3>
-          {showList &&
+          {hasGuestInfo && showList &&
             (guestList.length === 0 ? (
               <p className="mt-2 text-xs text-gray-400">아직 확정된 게스트가 없어요.</p>
             ) : (
@@ -208,7 +213,8 @@ export default function ScheduleSheet({
                 ))}
               </ul>
             ))}
-          {canManage && (
+          {canToggleGuest && <GuestNeedToggle key={`need-${s.id}-${guest.slots}`} schedule={s} onSaved={onGuestChanged} onAuthError={onAuthError} />}
+          {canManage && hasGuestInfo && (
             <GuestApplications
               key={s.id}
               scheduleId={s.id}

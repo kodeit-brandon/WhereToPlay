@@ -5,7 +5,7 @@ import SportIcon, { sportTone } from './SportIcon';
 
 /**
  * 내 일정 카드: D-day · 날짜/시간 · 동호회명 · 장소명 → 누르면 동호회 상세
- * 급구로 참여가 확정된 다른 동호회의 일정(is_guest)은 '게스트' 표시를 붙이고, 누르면 급구 안내 화면으로 간다
+ * 게스트로 참여가 확정된 다른 동호회의 일정(is_guest)은 '게스트' 표시를 붙이고, 누르면 게스트 참여 안내 화면으로 간다
  * (회원이 아니라 동호회 일정 화면은 볼 수 없다).
  */
 export default function MyScheduleCard({ schedule: s }) {

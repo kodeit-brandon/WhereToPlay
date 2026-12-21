@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act, within, cleanup } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import axios from 'axios';
 import { AppRoutes } from './App';
@@ -250,7 +250,7 @@ describe('동호회 급구: 게스트 모집 목록과 참여 신청 (급구 2�
     mockGuestApi({ meetups: [GUEST_MEETUPS[1]] });
     renderApp();
     const card = await screen.findByRole('heading', { name: '수요 풋살 용병' });
-    expect(within(card.closest('a')).getByText('급구')).toBeInTheDocument();
+    expect(within(card.closest('a')).getByText('게스트 필요')).toBeInTheDocument();
     fireEvent.click(card);
     expect(await screen.findByRole('button', { name: '참여 신청하기' })).toBeInTheDocument();
     expect(axios.get).toHaveBeenCalledWith('http://localhost:5001/api/schedules/22/guest', {
@@ -269,8 +269,8 @@ describe('동호회 급구: 게스트 모집 목록과 참여 신청 (급구 2�
     const closed = screen.getByRole('heading', { name: '토요 복식 게스트' });
     // 성수(멂)라도 신청할 수 있는 급구가 잠실(가까움)의 마감된 급구보다 먼저
     expect(open.compareDocumentPosition(closed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByText('급구 2자리')).toBeInTheDocument();
-    expect(screen.getByText('급구 마감')).toBeInTheDocument();
+    expect(screen.getByText('게스트 2자리')).toBeInTheDocument();
+    expect(screen.getByText('게스트 마감')).toBeInTheDocument();
     // 장소 목록 대신 급구 목록
     expect(screen.queryByText('게스트 모집 장소')).not.toBeInTheDocument();
 
@@ -332,9 +332,9 @@ describe('동호회 급구: 게스트 모집 목록과 참여 신청 (급구 2�
     localStorage.setItem('wtp.token', FAKE_TOKEN);
     mockGuestApi();
     renderApp('/schedules/22/guest');
-    axios.post.mockRejectedValueOnce({ response: { status: 409, data: { error: '급구 인원이 모두 찼어요.' } } });
+    axios.post.mockRejectedValueOnce({ response: { status: 409, data: { error: '게스트 자리가 모두 찼어요.' } } });
     fireEvent.click(await screen.findByRole('button', { name: '참여 신청하기' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('급구 인원이 모두 찼어요.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('게스트 자리가 모두 찼어요.');
   });
 
   test('확정·거절·회원·마감 상태를 각각 안내한다', async () => {
@@ -359,9 +359,9 @@ describe('동호회 급구: 게스트 모집 목록과 참여 신청 (급구 2�
     expect(screen.getByRole('link', { name: '동호회로 가기 ›' })).toHaveAttribute('href', '/clubs/2');
     third.unmount();
 
-    api.setInfo({ ...GUEST_INFO, schedule: { ...GUEST_INFO.schedule, guest_open: false, closed_reason: '급구 인원이 모두 찼어요.' } });
+    api.setInfo({ ...GUEST_INFO, schedule: { ...GUEST_INFO.schedule, guest_open: false, closed_reason: '게스트 자리가 모두 찼어요.' } });
     renderApp('/schedules/22/guest');
-    expect(await screen.findByText('급구 인원이 모두 찼어요.')).toBeInTheDocument();
+    expect(await screen.findByText('게스트 자리가 모두 찼어요.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '참여 신청하기' })).not.toBeInTheDocument();
   });
 
@@ -2746,7 +2746,7 @@ describe('동호회 급구 3차: 운영진 화면과 내 일정', () => {
     mockGets();
     renderApp('/clubs/1');
     const card = await screen.findByRole('button', { name: /토요 복식 급구/ });
-    expect(card).toHaveTextContent('급구 1/3 · 대기 2');
+    expect(card).toHaveTextContent('게스트 필요 1/3 · 대기 2');
     expect(card).toHaveTextContent('9 / 12명');
   });
 
@@ -2754,9 +2754,9 @@ describe('동호회 급구 3차: 운영진 화면과 내 일정', () => {
     const api = mockGets();
     const sheet = await openSheet();
     const section = await within(sheet).findByTestId('guest-section');
-    expect(section).toHaveTextContent('급구 게스트1 / 3모집중');
+    expect(section).toHaveTextContent('게스트1 / 3모집중');
     expect(within(section).getByRole('list', { name: '게스트 목록' })).toHaveTextContent('게스트지호');
-    const list = await within(section).findByRole('list', { name: '급구 신청 목록' });
+    const list = await within(section).findByRole('list', { name: '게스트 신청 목록' });
     expect(axios.get).toHaveBeenCalledWith('http://localhost:5001/api/schedules/31/guest-applications?status=pending', AUTH);
     expect(list).toHaveTextContent('하늘');
     expect(list).toHaveTextContent('“복식 가능해요”');
@@ -2772,15 +2772,15 @@ describe('동호회 급구 3차: 운영진 화면과 내 일정', () => {
       expect(axios.put).toHaveBeenCalledWith('http://localhost:5001/api/schedules/31/guest-applications/101', { status: 'approved' }, AUTH)
     );
     await waitFor(() => expect(within(section).getByRole('list', { name: '게스트 목록' })).toHaveTextContent('하늘'));
-    expect(within(section).getByRole('list', { name: '급구 신청 목록' })).not.toHaveTextContent('하늘');
+    expect(within(section).getByRole('list', { name: '게스트 신청 목록' })).not.toHaveTextContent('하늘');
     expect(screen.getByRole('status')).toHaveTextContent('참여를 확정했어요.');
-    expect(screen.getByRole('button', { name: /토요 복식 급구 11월 21일/ })).toHaveTextContent('급구 2/3 · 대기 1');
+    expect(screen.getByRole('button', { name: /토요 복식 급구 11월 21일/ })).toHaveTextContent('게스트 필요 2/3 · 대기 1');
   });
 
   test('운영진: 거절은 확인창을 거치고(취소하면 아무 일 없음), 인원이 차서 409면 안내 후 목록을 새로 받는다', async () => {
     mockGets();
     const sheet = await openSheet();
-    const list = await within(sheet).findByRole('list', { name: '급구 신청 목록' });
+    const list = await within(sheet).findByRole('list', { name: '게스트 신청 목록' });
 
     window.confirm.mockReturnValueOnce(false);
     fireEvent.click(within(list).getByRole('button', { name: '바다 거절' }));
@@ -2791,9 +2791,9 @@ describe('동호회 급구 3차: 운영진 화면과 내 일정', () => {
     await waitFor(() =>
       expect(axios.put).toHaveBeenCalledWith('http://localhost:5001/api/schedules/31/guest-applications/102', { status: 'rejected' }, AUTH)
     );
-    await waitFor(() => expect(within(sheet).getByRole('list', { name: '급구 신청 목록' })).not.toHaveTextContent('바다'));
+    await waitFor(() => expect(within(sheet).getByRole('list', { name: '게스트 신청 목록' })).not.toHaveTextContent('바다'));
 
-    axios.put.mockRejectedValueOnce({ response: { status: 409, data: { error: '급구 인원이나 일정 정원이 모두 찼어요. 인원을 늘린 뒤 승인해 주세요.' } } });
+    axios.put.mockRejectedValueOnce({ response: { status: 409, data: { error: '게스트 자리나 일정 정원이 모두 찼어요. 인원을 늘린 뒤 승인해 주세요.' } } });
     const before = axios.get.mock.calls.filter(([u]) => u.includes('guest-applications')).length;
     fireEvent.click(within(sheet).getByRole('button', { name: '하늘 승인' }));
     expect(await within(sheet).findByRole('alert')).toHaveTextContent('인원을 늘린 뒤 승인해 주세요');
@@ -2804,18 +2804,132 @@ describe('동호회 급구 3차: 운영진 화면과 내 일정', () => {
     mockGets({ canManage: false });
     const sheet = await openSheet();
     const section = await within(sheet).findByTestId('guest-section');
-    expect(section).toHaveTextContent('급구 게스트1 / 3');
+    expect(section).toHaveTextContent('게스트1 / 3');
     expect(within(section).queryByRole('list', { name: '게스트 목록' })).not.toBeInTheDocument();
-    expect(within(section).queryByRole('list', { name: '급구 신청 목록' })).not.toBeInTheDocument();
+    expect(within(section).queryByRole('list', { name: '게스트 신청 목록' })).not.toBeInTheDocument();
     expect(axios.get.mock.calls.some(([u]) => u.includes('guest-applications'))).toBe(false);
   });
 
-  test('급구가 아니고 게스트도 없는 일정은 급구 칸을 보여 주지 않는다', async () => {
-    mockGets({ schedule: { ...GS, guest: { slots: null, approved: 0, pending: 0, open: false } } });
-    const sheet = await openSheet();
+  test('게스트를 받지 않는 일정: 회원에게는 게스트 칸이 없고, 운영진에게는 켜기 버튼만 보인다', async () => {
+    const OFF = { ...GS, guest: { slots: null, approved: 0, pending: 0, open: false } };
+    mockGets({ canManage: false, schedule: OFF });
+    let sheet = await openSheet();
     await within(sheet).findByText('참석 여부를 알려주세요');
     expect(within(sheet).queryByTestId('guest-section')).not.toBeInTheDocument();
+    cleanup();
+
+    mockGets({ schedule: OFF });
+    sheet = await openSheet();
+    const section = await within(sheet).findByTestId('guest-section');
+    expect(section).toHaveTextContent('게스트 필요 꺼짐');
+    expect(within(section).getByRole('button', { name: '게스트 필요 켜기' })).toBeInTheDocument();
+    expect(within(section).queryByRole('list', { name: '게스트 목록' })).not.toBeInTheDocument();
     expect(axios.get.mock.calls.some(([u]) => u.includes('guest-applications'))).toBe(false);
+  });
+
+  test("운영진: 일정 창에서 그 날짜만 '게스트 필요'를 켜고 인원을 정한다", async () => {
+    const OFF = { ...GS, guest: { slots: null, approved: 0, pending: 0, open: false } };
+    const api = mockGets({ schedule: OFF });
+    const sheet = await openSheet();
+    const section = await within(sheet).findByTestId('guest-section');
+    fireEvent.click(within(section).getByRole('button', { name: '게스트 필요 켜기' }));
+    expect(within(section).getByTestId('guest-need-count')).toHaveTextContent('1');
+    expect(within(section).getByRole('button', { name: '한 명 줄이기' })).toBeDisabled();
+    fireEvent.click(within(section).getByRole('button', { name: '한 명 늘리기' }));
+    expect(within(section).getByTestId('guest-need-count')).toHaveTextContent('2');
+
+    const ON = { ...GS, guest: { slots: 2, approved: 0, pending: 0, open: true }, attendees: GS_ATTENDEES };
+    axios.put.mockResolvedValueOnce({ data: { message: "'게스트 필요'를 켰어요. (2명)", schedule: ON } });
+    api.setDetail(ON);
+    fireEvent.click(within(section).getByRole('button', { name: '2명 게스트 받기' }));
+    await waitFor(() =>
+      expect(axios.put).toHaveBeenCalledWith('http://localhost:5001/api/schedules/31/guest-slots', { guest_slots: 2 }, AUTH)
+    );
+    expect(await screen.findByRole('status')).toHaveTextContent("'게스트 필요'를 켰어요. (2명)");
+    await waitFor(() => expect(within(sheet).getByTestId('guest-section')).toHaveTextContent('게스트0 / 2모집중'));
+    expect(within(sheet).getByRole('button', { name: '게스트 필요 끄기' })).toBeInTheDocument();
+  });
+
+  test("운영진: '게스트 필요' 끄기는 null 을 보내고, 서버 오류는 칸 안에 보여 준다", async () => {
+    mockGets();
+    const sheet = await openSheet();
+    const section = await within(sheet).findByTestId('guest-section');
+    expect(section).toHaveTextContent('꺼도 이미 확정된 게스트 1명은 그대로 참여해요.');
+    axios.put.mockRejectedValueOnce({ response: { status: 409, data: { error: '이미 시작했거나 지난 일정은 바꿀 수 없습니다.' } } });
+    fireEvent.click(within(section).getByRole('button', { name: '게스트 필요 끄기' }));
+    await waitFor(() =>
+      expect(axios.put).toHaveBeenCalledWith('http://localhost:5001/api/schedules/31/guest-slots', { guest_slots: null }, AUTH)
+    );
+    expect(await within(section).findByText('이미 시작했거나 지난 일정은 바꿀 수 없습니다.')).toBeInTheDocument();
+  });
+
+  test('지난 일정에는 게스트 필요 켜기·끄기가 없다', async () => {
+    mockGets({ schedule: { ...GS, close_reason: 'started', is_closed: true, can_vote: false, can_attend: false } });
+    const sheet = await openSheet();
+    const section = await within(sheet).findByTestId('guest-section');
+    expect(within(section).queryByTestId('guest-need')).not.toBeInTheDocument();
+  });
+
+  test('새 일정: 반복을 고르면 요일·주기·끝나는 날로 미리보기를 보여 주고 repeat 를 보낸다 (게스트·투표 마감 없음)', async () => {
+    mockGets();
+    axios.post.mockResolvedValueOnce({ data: { message: '반복 일정 4개를 등록했습니다.', count: 4, schedule_ids: [1, 2, 3, 4], schedule: { id: 1 } } });
+    renderApp('/clubs/1/schedules/new');
+    fireEvent.change(await screen.findByLabelText('일정 제목 *'), { target: { value: '화목 정기 운동' } });
+    fireEvent.change(screen.getByLabelText('모임 날짜 *'), { target: { value: '2099-12-22' } }); // 화요일
+    expect(screen.getByRole('button', { name: '한 번만' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText(/^게스트 필요/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '반복' }));
+    const days = within(screen.getByRole('group', { name: '반복 요일' }));
+    expect(days.getByRole('button', { name: '화' })).toHaveAttribute('aria-pressed', 'true'); // 모임 날짜의 요일
+    fireEvent.click(days.getByRole('button', { name: '목' }));
+    expect(screen.getByLabelText('반복 끝나는 날 *')).toHaveValue('2100-02-15'); // 기본 8주
+    fireEvent.change(screen.getByLabelText('반복 끝나는 날 *'), { target: { value: '2100-01-04' } });
+    expect(screen.getByTestId('repeat-preview')).toHaveTextContent('일정 4개가 만들어져요 · 12월 22일 (화) ~ 12월 31일 (목)');
+
+    // 반복에는 게스트 필요·투표 마감 칸이 없다
+    expect(screen.queryByLabelText(/^게스트 필요/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('투표 마감 (선택)')).not.toBeInTheDocument();
+    expect(screen.getByText(/게스트는 매주 필요한 게 아니라서/)).toBeInTheDocument();
+
+    fireEvent.click(within(screen.getByRole('group', { name: '반복 주기' })).getByRole('button', { name: '격주' }));
+    expect(screen.getByTestId('repeat-preview')).toHaveTextContent('일정 2개가 만들어져요');
+
+    fireEvent.click(screen.getByRole('button', { name: '일정 등록하기' }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    const [url, body] = axios.post.mock.calls[0];
+    expect(url).toBe('http://localhost:5001/api/clubs/1/schedules');
+    expect(body).toMatchObject({
+      title: '화목 정기 운동',
+      start_at: '2099-12-22T19:00',
+      repeat: { weekdays: [2, 4], interval_weeks: 2, until: '2100-01-04' },
+    });
+    expect(body).not.toHaveProperty('guest_slots');
+    expect(body.rsvp_deadline).toBeUndefined();
+  });
+
+  test('새 일정: 반복 요일을 모두 빼면 등록을 막고, 한 번만으로 돌아가면 게스트 칸이 다시 보인다', async () => {
+    mockGets();
+    renderApp('/clubs/1/schedules/new');
+    fireEvent.change(await screen.findByLabelText('일정 제목 *'), { target: { value: '번개' } });
+    fireEvent.change(screen.getByLabelText('모임 날짜 *'), { target: { value: '2099-12-22' } });
+    fireEvent.click(screen.getByRole('button', { name: '반복' }));
+    fireEvent.click(within(screen.getByRole('group', { name: '반복 요일' })).getByRole('button', { name: '화' }));
+    expect(screen.getByTestId('repeat-preview')).toHaveTextContent('반복할 요일을 하나 이상 골라 주세요.');
+    fireEvent.click(screen.getByRole('button', { name: '일정 등록하기' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('반복할 요일을 하나 이상 골라 주세요.');
+    expect(axios.post).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '한 번만' }));
+    expect(screen.queryByTestId('repeat-section')).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/^게스트 필요/)).toBeInTheDocument();
+  });
+
+  test('일정 수정 화면에는 한 번만·반복 고르기가 없다', async () => {
+    mockGets();
+    renderApp('/clubs/1/schedules/31/edit');
+    await waitFor(() => expect(screen.getByLabelText('일정 제목 *')).toHaveValue('토요 복식 급구'));
+    expect(screen.queryByRole('group', { name: '일정 방식' })).not.toBeInTheDocument();
   });
 
   test('새 일정: 급구를 켜고 인원을 넣으면 guest_slots 를 보내고, 정원보다 많으면 막는다', async () => {
@@ -2825,16 +2939,16 @@ describe('동호회 급구 3차: 운영진 화면과 내 일정', () => {
     fireEvent.change(await screen.findByLabelText('일정 제목 *'), { target: { value: '급구 번개' } });
     fireEvent.change(screen.getByLabelText('모임 날짜 *'), { target: { value: '2099-12-20' } });
     fireEvent.change(screen.getByLabelText('정원 (명)'), { target: { value: '4' } });
-    expect(screen.queryByLabelText('급구 인원 (명)')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText(/급구로 게스트 모집/));
-    expect(screen.getByLabelText('급구 인원 (명)')).toHaveValue(1);
+    expect(screen.queryByLabelText('게스트 인원 (명)')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText(/^게스트 필요/));
+    expect(screen.getByLabelText('게스트 인원 (명)')).toHaveValue(1);
 
-    fireEvent.change(screen.getByLabelText('급구 인원 (명)'), { target: { value: '5' } });
+    fireEvent.change(screen.getByLabelText('게스트 인원 (명)'), { target: { value: '5' } });
     fireEvent.click(screen.getByRole('button', { name: '일정 등록하기' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('급구 인원은 정원보다 많을 수 없어요.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('게스트 인원은 정원보다 많을 수 없어요.');
     expect(axios.post).not.toHaveBeenCalled();
 
-    fireEvent.change(screen.getByLabelText('급구 인원 (명)'), { target: { value: '2' } });
+    fireEvent.change(screen.getByLabelText('게스트 인원 (명)'), { target: { value: '2' } });
     fireEvent.click(screen.getByRole('button', { name: '일정 등록하기' }));
     await waitFor(() =>
       expect(axios.post).toHaveBeenCalledWith(
@@ -2850,12 +2964,12 @@ describe('동호회 급구 3차: 운영진 화면과 내 일정', () => {
     axios.put.mockResolvedValueOnce({ data: { message: '일정을 수정했습니다.', schedule: GS } });
     renderApp('/clubs/1/schedules/31/edit');
     await waitFor(() => expect(screen.getByLabelText('일정 제목 *')).toHaveValue('토요 복식 급구'));
-    expect(screen.getByLabelText(/급구로 게스트 모집/)).toBeChecked();
-    expect(screen.getByLabelText('급구 인원 (명)')).toHaveValue(3);
+    expect(screen.getByLabelText(/^게스트 필요/)).toBeChecked();
+    expect(screen.getByLabelText('게스트 인원 (명)')).toHaveValue(3);
     expect(screen.getByText(/지금 확정된 게스트 1명/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByLabelText(/급구로 게스트 모집/));
-    expect(screen.getByText('급구를 꺼도 이미 확정된 게스트 1명은 그대로 참여해요.')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText(/^게스트 필요/));
+    expect(screen.getByText("'게스트 필요'를 꺼도 이미 확정된 게스트 1명은 그대로 참여해요.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '수정 완료' }));
     await waitFor(() =>
       expect(axios.put).toHaveBeenCalledWith(
@@ -2869,10 +2983,10 @@ describe('동호회 급구 3차: 운영진 화면과 내 일정', () => {
   test('일정 수정: 확정된 게스트보다 적은 급구 인원은 막는다', async () => {
     mockGets({ schedule: { ...GS, guest: { slots: 3, approved: 2, pending: 0, open: true } } });
     renderApp('/clubs/1/schedules/31/edit');
-    await waitFor(() => expect(screen.getByLabelText('급구 인원 (명)')).toHaveValue(3));
-    fireEvent.change(screen.getByLabelText('급구 인원 (명)'), { target: { value: '1' } });
+    await waitFor(() => expect(screen.getByLabelText('게스트 인원 (명)')).toHaveValue(3));
+    fireEvent.change(screen.getByLabelText('게스트 인원 (명)'), { target: { value: '1' } });
     fireEvent.click(screen.getByRole('button', { name: '수정 완료' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('급구로 이미 2명이 확정됐어요.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('게스트가 이미 2명 확정됐어요.');
     expect(axios.put).not.toHaveBeenCalled();
   });
 

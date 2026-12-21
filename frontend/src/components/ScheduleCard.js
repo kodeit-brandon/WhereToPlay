@@ -22,7 +22,7 @@ export default function ScheduleCard({ schedule: s, onClick }) {
   const badge = statusBadge(s);
   const my = RESPONSE_META[s.my_response];
   const dd = dDay(s.start_at);
-  // 정원은 회원 참석 + 급구로 확정된 게스트를 합쳐 센다 (서버와 같은 기준)
+  // 정원은 회원 참석 + 확정된 게스트를 합쳐 센다 (서버와 같은 기준)
   const joined = s.counts.attend + (s.guest?.approved || 0);
   const ratio = s.capacity ? Math.min(100, Math.round((joined / s.capacity) * 100)) : null;
   const ended = s.close_reason === 'started';
@@ -52,10 +52,10 @@ export default function ScheduleCard({ schedule: s, onClick }) {
               {badge.text}
             </Badge>
             {!ended && <span className="text-[11px] font-semibold text-gray-400">{dd}</span>}
-            {/* 급구 중인 일정: 확정 게스트 / 모집 인원, 승인 대기 수 */}
+            {/* 게스트 필요(예전 이름 급구) 일정: 확정 게스트 / 필요 인원, 승인 대기 수 */}
             {!ended && s.guest?.slots != null && (
               <span className="px-1.5 py-0.5 rounded-md bg-orange-50 text-[11px] font-semibold text-orange-600">
-                급구 {s.guest.approved}/{s.guest.slots}
+                게스트 필요 {s.guest.approved}/{s.guest.slots}
                 {s.guest.pending > 0 && ` · 대기 ${s.guest.pending}`}
               </span>
             )}

@@ -21,7 +21,7 @@ function GuestCard({ card }) {
         <div className="flex-1 min-w-0 py-0.5">
           <div className="flex items-center gap-1.5">
             <span className={`shrink-0 text-[11px] font-semibold px-1.5 py-0.5 rounded-md ${STATUS_STYLE[card.guestStatus]}`}>
-              {card.guestStatus === '마감' ? '급구 마감' : `급구 ${card.guestLeft}자리`}
+              {card.guestStatus === '마감' ? '게스트 마감' : `게스트 ${card.guestLeft}자리`}
             </span>
             <h3 className="font-bold text-gray-900 truncate">{card.title}</h3>
           </div>
@@ -43,8 +43,8 @@ function GuestCard({ card }) {
 }
 
 /**
- * 홈 '게스트 모집' 목록: 동호회가 급구 중인 일정 (GET /api/meetups?guest=1)
- * 카드를 누르면 급구 안내·신청 화면으로 간다.
+ * 홈 '게스트 모집' 목록: 동호회가 '게스트 필요'를 켠 일정 (GET /api/meetups?guest=1)
+ * 카드를 누르면 게스트 참여 안내·신청 화면으로 간다.
  */
 export default function GuestScheduleList({ cards, loading, error, subtitle, onReset }) {
   return (

@@ -22,6 +22,7 @@ const authMiddleware = require('../middleware/authMiddleware');
 const { optionalAuth } = authMiddleware;
 const { MAX_PENDING_REPORTS, VENUE_SPORTS_SQL } = require('../lib/venues');
 const { RECRUIT_STATUS_LABEL } = require('../lib/clubs');
+const { loadClubActivity, activityFor } = require('../lib/clubActivity');
 
 const DEFAULT_LIST_LIMIT = 300;
 const MAX_LIST_LIMIT = 500;
@@ -217,6 +218,7 @@ function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
    * GET /api/venues/:venueId/clubs
    * 특정 장소에 속한 동호회 목록 + 모집 상태 + 현재 인원(승인된 멤버 수)
    * 로그인 토큰을 함께 보내면 각 동호회에 대한 내 가입 상태(my_status)도 포함된다.
+   * 각 동호회에 활동 지표 activity: { recent_schedule_count, avg_attendance, attendance_rate } (lib/clubActivity.js)
    * 200 → { venue: { id, name, sport, sports, address, ... }, clubs: [...] }
    */
   router.get('/:venueId/clubs', optionalAuth, async (req, res) => {
@@ -259,6 +261,7 @@ function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
       [req.user?.id ?? null, venueId]
     );
 
+    const activity = await loadClubActivity(dbAll, rows.map((c) => c.id));
     const clubs = rows.map((c) => ({
       id: c.id,
       name: c.name,
@@ -276,6 +279,8 @@ function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
       owner: { id: c.owner_id, nickname: c.owner_nickname },
       // 내 가입 상태: null(미신청) | pending | approved | rejected | left  (비로그인이면 항상 null)
       my_status: c.my_status ?? null,
+      // 최근 30일 활동 (가입 전에 실제로 모이는 동호회인지 비교)
+      activity: activityFor(activity, c.id),
       created_at: c.created_at,
     }));
 

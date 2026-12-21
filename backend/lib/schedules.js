@@ -32,7 +32,10 @@ function normalizeDateTime(value) {
 
 const SCHEDULE_SELECT = `
   SELECT s.id, s.club_id, s.title, s.description, s.start_at, s.end_at, s.capacity, s.fee,
-         s.rsvp_deadline, s.created_at, s.guest_slots,
+         s.rsvp_deadline, s.created_at, s.guest_slots, s.repeat_id, s.repeat_date, s.repeat_custom,
+         (SELECT json_build_object('weekdays', sr.weekdays, 'interval_weeks', sr.interval_weeks,
+                                   'until', sr.until_date, 'active', sr.stopped_at IS NULL)
+          FROM schedule_repeats sr WHERE sr.id = s.repeat_id) AS repeat_info,
          v.id AS venue_id, v.name AS venue_name, v.address AS venue_address,
          u.id AS creator_id, u.nickname AS creator_nickname,
          COALESCE(SUM((r.response = 'attend')::int), 0) AS attend_count,
@@ -78,6 +81,19 @@ function scheduleDto(s) {
       pending: s.guest_pending_count ?? 0,
       open: s.guest_slots != null && !voteClosed && guestCount < s.guest_slots && !isFull,
     },
+    // 반복으로 만든 일정이면 그 반복 규칙 (2026-12-21). until: 끝나는 날(null 이면 끝없이), active: 반복 중인지,
+    // custom: '이 날짜만' 고친 날짜인지('앞으로 전부' 수정이 건드리지 않는다)
+    repeat:
+      s.repeat_id && s.repeat_info
+        ? {
+            id: s.repeat_id,
+            weekdays: s.repeat_info.weekdays,
+            interval_weeks: s.repeat_info.interval_weeks,
+            until: s.repeat_info.until ?? null,
+            active: Boolean(s.repeat_info.active),
+            custom: s.repeat_custom === 1,
+          }
+        : null,
     my_response: s.my_response ?? null,
     is_closed: closeReason !== null, // 시작됨 / 투표 마감 / 정원 마감
     close_reason: closeReason, // 'started' | 'deadline' | 'full' | null

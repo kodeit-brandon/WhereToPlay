@@ -4,7 +4,8 @@
  *   POST   /api/clubs/:clubId/schedules     일정 등록, 반복이면 날짜마다 여러 개 (회장·일정 관리 권한)
  *   GET    /api/schedules/:scheduleId       일정 상세 + 응답자 명단 (회원)
  *   POST   /api/schedules/:scheduleId/rsvp  참석 투표 (회원)
- *   PUT    /api/schedules/:scheduleId       일정 수정 (회장·일정 관리 권한)
+ *   PUT    /api/schedules/:scheduleId       일정 수정, 반복 일정이면 '이 날짜만'·'앞으로 전부' (회장·일정 관리 권한)
+ *   POST   /api/schedule-repeats/:repeatId/stop  반복 그만하기 (회장·일정 관리 권한)
  *   PUT    /api/schedules/:scheduleId/guest-slots  그 날짜만 '게스트 필요' 켜기·끄기 (회장·일정 관리 권한)
  *   DELETE /api/schedules/:scheduleId       일정 삭제 (회장·일정 관리 권한)
  *   GET    /api/users/me/schedules          내 일정 모아보기
@@ -26,7 +27,8 @@ const authMiddleware = require('../middleware/authMiddleware');
 const { myRoleFields } = require('../lib/clubAuth');
 const { idParamPlain, optionalInt } = require('../lib/params');
 const { createScheduleHelpers, RSVP_RESPONSES, SCHEDULE_SELECT, scheduleDto } = require('../lib/schedules');
-const { expandRepeatDates } = require('../lib/repeat');
+const { expandRepeatDates, parseRepeatRule } = require('../lib/repeat');
+const { createRepeatFiller } = require('../lib/repeatFill');
 
 const DAY_MS = 86400000;
 /** 'YYYY-MM-DD' 에 days 일을 더한다 */
@@ -46,6 +48,7 @@ function daysBetween(from, to) {
 function createSchedulesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth }) {
   const { getClubContext, getAuthorizedClubContext } = clubAuth;
   const { getScheduleDetail, validateScheduleInput } = createScheduleHelpers({ dbGet, dbAll });
+  const { fillRepeat } = createRepeatFiller({ dbGet, dbAll, dbTransaction });
   const router = express.Router();
 
   /**
@@ -92,11 +95,13 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth })
    *   - guest_slots: '게스트 필요' 인원(비회원 게스트, 1~99, 정원 이하). 생략·null 이면 게스트를 받지 않는다.
    *   - 날짜는 'YYYY-MM-DDTHH:MM' (input[type=datetime-local] 형식) 또는 'YYYY-MM-DD HH:MM'
    *   - venue_id 생략 시 동호회 기본 장소
-   *   - repeat: { weekdays: [0~6], interval_weeks: 1|2, until: 'YYYY-MM-DD' } 를 주면 반복 일정이다 (2026-12-21).
-   *     start_at 의 날짜부터 until 까지 고른 요일마다 같은 시각으로 일정을 하나씩 만든다(lib/repeat.js).
+   *   - repeat: { weekdays: [0~6], interval_weeks: 1|2, until?: 'YYYY-MM-DD' } 를 주면 반복 일정이다 (2026-12-21).
+   *     반복 규칙을 schedule_repeats 에 저장하고, start_at 의 날짜부터 고른 요일마다 같은 시각으로 일정을 하나씩 만든다.
+   *     until 이 있으면 끝나는 날까지 한 번에(6개월·60개 한도), 없으면 끝없이 반복하며 앞으로 8주치만 만들어 두고
+   *     서버가 매일 이어서 채운다(lib/repeatFill.js).
    *     반복 일정에는 guest_slots·rsvp_deadline 을 줄 수 없다(400). 게스트는 매주 필요한 게 아니라서
    *     사람이 모자란 날에만 일정 창에서 켠다(PUT /api/schedules/:id/guest-slots).
-   * 201 → { message, schedule }  (반복이면 { message, count, schedule_ids, schedule: 첫 일정 })
+   * 201 → { message, schedule }  (반복이면 { message, count, schedule_ids, schedule: 첫 일정, repeat_id, endless })
    */
   router.post('/clubs/:clubId/schedules', authMiddleware, async (req, res) => {
     const ctx = await getAuthorizedClubContext(Number(req.params.clubId), req.user.id, 'schedules');
@@ -138,41 +143,103 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth })
     const d = parsed.data;
 
     const firstDate = d.startAt.slice(0, 10);
-    const expanded = expandRepeatDates(firstDate, repeat);
-    if (expanded.error) return res.status(400).json({ error: expanded.error });
+    const parsedRule = parseRepeatRule(firstDate, repeat);
+    if (parsedRule.error) return res.status(400).json({ error: parsedRule.error });
+    const { rule } = parsedRule;
+    if (rule.until) {
+      // 끝나는 날이 있으면 한 번에 만들므로 개수 한도를 먼저 본다
+      const expanded = expandRepeatDates(firstDate, repeat);
+      if (expanded.error) return res.status(400).json({ error: expanded.error });
+    }
 
-    const startTime = d.startAt.slice(11);
-    const endOffset = d.endAt ? daysBetween(firstDate, d.endAt.slice(0, 10)) : null;
-    const endTime = d.endAt ? d.endAt.slice(11) : null;
-
-    // 모두 만들거나 하나도 안 만든다
-    const results = await dbTransaction(
-      expanded.dates.map((date) => ({
-        sql: `INSERT INTO schedules (club_id, venue_id, created_by, title, description, start_at, end_at, capacity, fee,
-                                     rsvp_deadline, guest_slots)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)`,
-        params: [
-          ctx.club.id,
-          d.venueId,
-          req.user.id,
-          d.title,
-          d.description,
-          `${date} ${startTime}`,
-          d.endAt ? `${addDays(date, endOffset)} ${endTime}` : null,
-          d.capacity,
-          d.fee,
-        ],
-      }))
+    const { lastID: repeatId } = await dbRun(
+      `INSERT INTO schedule_repeats (club_id, created_by, venue_id, title, description, capacity, fee, weekdays,
+                                     interval_weeks, start_date, until_date, start_time, end_time, end_day_offset)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?::int[], ?, ?, ?, ?, ?, ?)`,
+      [
+        ctx.club.id,
+        req.user.id,
+        d.venueId,
+        d.title,
+        d.description,
+        d.capacity,
+        d.fee,
+        rule.weekdays,
+        rule.intervalWeeks,
+        rule.startDate,
+        rule.until,
+        d.startAt.slice(11),
+        d.endAt ? d.endAt.slice(11) : null,
+        d.endAt ? daysBetween(firstDate, d.endAt.slice(0, 10)) : 0,
+      ]
     );
-    const ids = results.map((r) => r.lastID);
+
+    let ids;
+    try {
+      ids = await fillRepeat(repeatId);
+    } catch (err) {
+      // 날짜를 못 만들었으면 규칙도 남기지 않는다
+      await dbRun('DELETE FROM schedule_repeats WHERE id = ?', [repeatId]).catch(() => {});
+      throw err;
+    }
+    if (ids.length === 0) {
+      await dbRun('DELETE FROM schedule_repeats WHERE id = ?', [repeatId]);
+      return res.status(400).json({ error: '고른 기간 안에 해당 요일이 없어요. 요일이나 끝나는 날을 바꿔 주세요.' });
+    }
     const schedule = await getScheduleDetail(ids[0], req.user.id);
+    const message = rule.until
+      ? `반복 일정 ${ids.length}개를 등록했습니다.`
+      : `반복 일정을 등록했습니다. 앞으로 8주치 ${ids.length}개를 만들었고, 그 뒤로도 계속 이어서 만들어요.`;
     return res.status(201).json({
-      message: `반복 일정 ${ids.length}개를 등록했습니다.`,
+      message,
       count: ids.length,
       schedule_ids: ids,
       schedule,
+      repeat_id: repeatId,
+      endless: !rule.until,
     });
   }
+
+  /**
+   * POST /api/schedule-repeats/:repeatId/stop  (회장 또는 일정 관리 권한, 2026-12-21)
+   * 반복 그만하기: 이 규칙으로 더는 일정을 만들지 않는다.
+   * 앞으로의 날짜 중 아무도 응답하지 않았고(참석 투표·게스트 신청 없음), 게스트 필요도 켜지 않았고,
+   * '이 날짜만' 고치지도 않은 날짜는 지운다. 그런 손이 간 날짜는 남긴다(운영진이 하나씩 지울 수 있다).
+   * 이미 지난 일정은 그대로 둔다.
+   * 200 → { message, removed, kept }   이미 그만둔 반복이면 409
+   */
+  router.post('/schedule-repeats/:repeatId/stop', authMiddleware, async (req, res) => {
+    const repeatId = idParamPlain(req.params.repeatId);
+    if (!repeatId) return res.status(400).json({ error: '잘못된 반복 ID입니다.' });
+    const repeat = await dbGet('SELECT id, club_id, stopped_at FROM schedule_repeats WHERE id = ?', [repeatId]);
+    if (!repeat) return res.status(404).json({ error: '반복 일정을 찾을 수 없습니다.' });
+    const ctx = await getAuthorizedClubContext(repeat.club_id, req.user.id, 'schedules');
+    if (ctx.error) return res.status(ctx.status).json({ error: ctx.error });
+    if (repeat.stopped_at) return res.status(409).json({ error: '이미 그만둔 반복이에요.' });
+
+    const FUTURE = 'repeat_id = ? AND start_at > LOCALTIMESTAMP(0)';
+    const UNTOUCHED = `guest_slots IS NULL AND repeat_custom = 0
+      AND NOT EXISTS (SELECT 1 FROM rsvps r WHERE r.schedule_id = schedules.id)
+      AND NOT EXISTS (SELECT 1 FROM schedule_guests g WHERE g.schedule_id = schedules.id)`;
+    const [, removed] = await dbTransaction([
+      {
+        sql: "UPDATE schedule_repeats SET stopped_at = (now() AT TIME ZONE 'UTC') WHERE id = ? AND stopped_at IS NULL",
+        params: [repeatId],
+        mustChange: true,
+      },
+      { sql: `DELETE FROM schedules WHERE ${FUTURE} AND ${UNTOUCHED}`, params: [repeatId] },
+    ]).catch((err) => {
+      if (err.code === 'TX_CONFLICT') return [null, null];
+      throw err;
+    });
+    if (!removed) return res.status(409).json({ error: '이미 그만둔 반복이에요.' });
+
+    const { kept } = await dbGet(`SELECT COUNT(*) AS kept FROM schedules WHERE ${FUTURE}`, [repeatId]);
+    let message = '반복을 그만했어요.';
+    if (removed.changes > 0) message += ` 앞으로의 일정 ${removed.changes}개를 지웠어요.`;
+    if (kept > 0) message += ` 응답이 있거나 따로 손본 일정 ${kept}개는 남겨 뒀어요.`;
+    return res.json({ message, removed: removed.changes, kept });
+  });
 
   /**
    * GET /api/schedules/:scheduleId  (인증 + 해당 동호회 승인 회원)
@@ -254,7 +321,8 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth })
     const scheduleId = idParamPlain(scheduleIdRaw);
     if (!scheduleId) return { status: 400, error: '잘못된 일정 ID입니다.' };
     const schedule = await dbGet(
-      `SELECT id, club_id, title, capacity, guest_slots, (start_at <= LOCALTIMESTAMP(0))::int AS is_started
+      `SELECT id, club_id, title, capacity, guest_slots, start_at, repeat_id, repeat_date,
+              (start_at <= LOCALTIMESTAMP(0))::int AS is_started
        FROM schedules WHERE id = ?`,
       [scheduleId]
     );
@@ -270,12 +338,24 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth })
    * 이미 시작한 일정은 수정 불가. 정원은 현재 참석 인원(회원 + 확정된 급구 참가자)보다 적게 줄일 수 없다.
    * guest_slots 키가 없으면 급구 인원은 그대로 둔다(예전 화면 호환). null 이면 급구를 끈다(이미 확정된 참가자는 남는다).
    * 급구 인원은 이미 확정된 급구 참가자 수보다 적게 줄일 수 없다.
-   * 200 → { message, schedule }
+   * 반복으로 만든 일정이면 scope 를 줄 수 있다 (2026-12-21):
+   *   scope: 'one'(기본) → 이 날짜만 고친다. 이 날짜는 '따로 고친 날짜'가 되어 나중의 '앞으로 전부' 수정이 건드리지 않는다.
+   *   scope: 'following' → 이 날짜와 그 뒤 날짜를 모두 고친다(updateFollowing 참고).
+   * 200 → { message, schedule }  (following 이면 { message, schedule, updated, skipped })
    */
   router.put('/schedules/:scheduleId', authMiddleware, async (req, res) => {
     const ctx = await getScheduleManageContext(req.params.scheduleId, req.user.id);
     if (ctx.error) return res.status(ctx.status).json({ error: ctx.error });
     if (ctx.schedule.is_started === 1) return res.status(409).json({ error: '이미 시작했거나 지난 일정은 수정할 수 없습니다.' });
+
+    const scope = req.body?.scope ?? 'one';
+    if (scope !== 'one' && scope !== 'following') {
+      return res.status(400).json({ error: "scope 는 'one' 또는 'following' 이어야 합니다." });
+    }
+    if (scope === 'following') {
+      if (!ctx.schedule.repeat_id) return res.status(400).json({ error: '반복으로 만든 일정이 아니에요.' });
+      return updateFollowing(req, res, ctx);
+    }
 
     const parsed = await validateScheduleInput(req.body, ctx.club);
     if (parsed.error) return res.status(400).json({ error: parsed.error });
@@ -300,14 +380,110 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth })
       return res.status(400).json({ error: `게스트가 이미 ${guests}명 확정됐어요. 게스트 인원을 ${guests}명 이상으로 설정해 주세요.` });
     }
 
+    // 반복 일정의 한 날짜를 고치면 '따로 고친 날짜'로 표시한다
     await dbRun(
       `UPDATE schedules SET title = ?, description = ?, start_at = ?, end_at = ?, venue_id = ?,
-                            capacity = ?, fee = ?, rsvp_deadline = ?, guest_slots = ?
+                            capacity = ?, fee = ?, rsvp_deadline = ?, guest_slots = ?,
+                            repeat_custom = CASE WHEN repeat_id IS NULL THEN 0 ELSE 1 END
        WHERE id = ?`,
       [d.title, d.description, d.startAt, d.endAt, d.venueId, d.capacity, d.fee, d.deadline, guestSlots, ctx.schedule.id]
     );
-    return res.json({ message: '일정을 수정했습니다.', schedule: await getScheduleDetail(ctx.schedule.id, req.user.id) });
+    const message = ctx.schedule.repeat_id ? '이 날짜 일정만 수정했습니다.' : '일정을 수정했습니다.';
+    return res.json({ message, schedule: await getScheduleDetail(ctx.schedule.id, req.user.id) });
   });
+
+  /**
+   * '앞으로 전부' 수정 (PUT /api/schedules/:scheduleId 에 scope: 'following')
+   * 제목·설명·시간·장소·정원·참가비를 이 날짜와 그 뒤의 반복 날짜에 모두 적용하고, 반복 규칙도 바꿔서
+   * 앞으로 새로 만들어질 날짜도 같은 값이 된다.
+   *  - 이 날짜보다 앞 날짜, 이미 시작한 날짜는 그대로 둔다.
+   *  - '이 날짜만'으로 따로 고친 날짜는 건너뛴다(skipped). 지금 고치는 날짜는 다시 반복 묶음을 따른다.
+   *  - 참석 투표·게스트 필요·게스트 신청은 날짜마다 그대로 둔다. guest_slots 는 보내도 무시한다.
+   *  - 날짜는 옮길 수 없다(요일을 바꾸려면 반복을 그만하고 새로 만든다). 투표 마감도 정할 수 없다.
+   *  - 정원을 줄일 때 어느 날짜든 이미 참석한 인원보다 적어지면 400 (그 날짜를 알려 준다).
+   */
+  async function updateFollowing(req, res, ctx) {
+    const { guest_slots: _g, rsvp_deadline: deadlineRaw, scope: _s, ...rest } = req.body;
+    if (deadlineRaw) {
+      return res.status(400).json({ error: "'앞으로 전부' 수정에서는 투표 마감을 정할 수 없어요. 날짜마다 '이 날짜만'으로 정해 주세요." });
+    }
+    const parsed = await validateScheduleInput(rest, ctx.club);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    const d = parsed.data;
+
+    const date = ctx.schedule.start_at.slice(0, 10);
+    if (d.startAt.slice(0, 10) !== date) {
+      return res.status(400).json({
+        error: "'앞으로 전부'로는 날짜를 옮길 수 없어요. 이 날짜만 옮기거나, 요일을 바꾸려면 반복을 그만하고 새로 만들어 주세요.",
+      });
+    }
+    const startTime = d.startAt.slice(11);
+    const endTime = d.endAt ? d.endAt.slice(11) : null;
+    const endOffset = d.endAt ? daysBetween(date, d.endAt.slice(0, 10)) : 0;
+
+    // 바꿀 날짜: 이 날짜와 그 뒤의 시작 전 날짜 (따로 고친 날짜는 빼고, 지금 고치는 날짜는 넣는다)
+    const fromDate = ctx.schedule.repeat_date || date;
+    const targets = await dbAll(
+      `SELECT s.id, s.start_at, s.guest_slots, s.repeat_custom,
+              (SELECT COUNT(*) FROM rsvps r WHERE r.schedule_id = s.id AND r.response = 'attend')
+              + (SELECT COUNT(*) FROM schedule_guests g WHERE g.schedule_id = s.id AND g.status = 'approved') AS joined
+       FROM schedules s
+       WHERE s.repeat_id = ? AND s.start_at > LOCALTIMESTAMP(0)
+         AND (s.repeat_date >= ?::date OR s.id = ?)
+       ORDER BY s.start_at`,
+      [ctx.schedule.repeat_id, fromDate, ctx.schedule.id]
+    );
+    const updating = targets.filter((t) => t.repeat_custom === 0 || t.id === ctx.schedule.id);
+    const skipped = targets.length - updating.length;
+
+    if (d.capacity != null) {
+      const over = updating.find((t) => t.joined > d.capacity || (t.guest_slots != null && t.guest_slots > d.capacity));
+      if (over) {
+        const [, mo, dd] = over.start_at.slice(0, 10).split('-').map(Number);
+        return res.status(400).json({
+          error: `${mo}월 ${dd}일 일정에 이미 ${Math.max(over.joined, over.guest_slots ?? 0)}명이 잡혀 있어요. 정원을 그보다 크게 정해 주세요.`,
+        });
+      }
+    }
+
+    const steps = updating.map((t) => {
+      const day = t.start_at.slice(0, 10);
+      const startAt = `${day} ${startTime}`;
+      return {
+        sql: `UPDATE schedules SET title = ?, description = ?, start_at = ?, end_at = ?, venue_id = ?, capacity = ?, fee = ?,
+                     rsvp_deadline = CASE WHEN rsvp_deadline > ?::timestamp THEN NULL ELSE rsvp_deadline END,
+                     repeat_custom = 0
+              WHERE id = ?`,
+        params: [
+          d.title,
+          d.description,
+          startAt,
+          endTime ? `${addDays(day, endOffset)} ${endTime}` : null,
+          d.venueId,
+          d.capacity,
+          d.fee,
+          startAt,
+          t.id,
+        ],
+      };
+    });
+    steps.push({
+      sql: `UPDATE schedule_repeats SET title = ?, description = ?, venue_id = ?, capacity = ?, fee = ?,
+                   start_time = ?, end_time = ?, end_day_offset = ?
+            WHERE id = ?`,
+      params: [d.title, d.description, d.venueId, d.capacity, d.fee, startTime, endTime, endOffset, ctx.schedule.repeat_id],
+    });
+    await dbTransaction(steps);
+
+    let message = `이 날짜부터 반복 일정 ${updating.length}개를 수정했습니다.`;
+    if (skipped > 0) message += ` 따로 고친 날짜 ${skipped}개는 그대로 뒀어요.`;
+    return res.json({
+      message,
+      updated: updating.length,
+      skipped,
+      schedule: await getScheduleDetail(ctx.schedule.id, req.user.id),
+    });
+  }
 
   /**
    * PUT /api/schedules/:scheduleId/guest-slots  (회장 또는 일정 관리 권한, 2026-12-21)

@@ -8,7 +8,8 @@
     "setup-db": "node setup_db.js",
     "db:migrate": "node migrate.js",
     "start": "node server.js",
-    "import:facilities": "node import_facilities.js"
+    "import:facilities": "node import_facilities.js",
+    "repeats:fill": "node fill_repeats.js"
   },
   "keywords": [],
   "author": "",

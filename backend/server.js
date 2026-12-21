@@ -17,6 +17,7 @@ const { createVenueHelpers, MAX_PENDING_REPORTS } = require('./lib/venues');
 const createSchedulesRouter = require('./routes/schedules');
 const createScheduleGuestsRouter = require('./routes/scheduleGuests');
 const { pendingMigrations } = require('./lib/migrate');
+const { createRepeatFiller, startRepeatScheduler } = require('./lib/repeatFill');
 const {
   createClubAuth,
   PRESIDENT_ROLE,
@@ -793,6 +794,7 @@ app.delete('/api/clubs/:clubId', authMiddleware, async (req, res) => {
     { sql: 'DELETE FROM rsvps WHERE schedule_id IN (SELECT id FROM schedules WHERE club_id = ?)', params: [id] },
     { sql: 'DELETE FROM schedule_guests WHERE schedule_id IN (SELECT id FROM schedules WHERE club_id = ?)', params: [id] },
     { sql: 'DELETE FROM schedules WHERE club_id = ?', params: [id] },
+    { sql: 'DELETE FROM schedule_repeats WHERE club_id = ?', params: [id] },
     { sql: 'DELETE FROM ledgers WHERE club_id = ?', params: [id] },
     { sql: "DELETE FROM messages WHERE room_id IN (SELECT id FROM chat_rooms WHERE type = 'club' AND club_id = ?)", params: [id] },
     { sql: 'DELETE FROM chat_rooms WHERE club_id = ?', params: [id] },
@@ -1101,6 +1103,8 @@ if (require.main === module) {
       server.listen(PORT, () => {
         console.log(`🚀 WhereToPlay API 서버 실행 중: http://localhost:${PORT}`);
         console.log('💬 Socket.io 실시간 채팅 활성화');
+        // 끝나는 날 없는 반복 일정: 켤 때 한 번, 그 뒤 6시간마다 앞으로 8주치를 채운다 (lib/repeatFill.js)
+        startRepeatScheduler(createRepeatFiller({ dbGet, dbAll, dbTransaction }));
       });
     })
     .catch((err) => {

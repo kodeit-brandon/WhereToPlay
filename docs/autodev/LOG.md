@@ -2,6 +2,28 @@
 
 최신 기록이 맨 위에 온다. 작업 규칙은 `RULES.md`를 본다.
 
+## 2026-12-21 (브랜든 요청, 낮 작업)
+- 한 일: 반복 일정과 '게스트 필요'. 브랜든이 밤 작업 대신 바로 해 달라고 했다.
+  - 반복 일정 서버: `POST /api/clubs/:clubId/schedules` 에 `repeat: { weekdays: [0~6], interval_weeks: 1|2, until: 'YYYY-MM-DD' }` 를 주면 `start_at` 의 날짜부터 끝나는 날까지 고른 요일마다 같은 시각·내용으로 일정을 하나씩 만든다(한 트랜잭션, 하나라도 실패하면 하나도 안 만든다). 응답은 `{ message, count, schedule_ids, schedule: 첫 일정 }`. 반복 묶음은 따로 저장하지 않아 DB 구조는 그대로다(마이그레이션 없음). 날짜 계산은 `backend/lib/repeat.js`.
+  - 반복 일정에는 `guest_slots`·`rsvp_deadline` 을 함께 보내면 400 이다(브랜든: 게스트는 "매주 그만큼 필요한게 아니니"). 권한은 일반 일정 등록과 같다(회장·일정 관리).
+  - 날짜별 게스트 필요: `PUT /api/schedules/:id/guest-slots` `{ guest_slots: 1~99 | null }`. 회장·일정 관리 권한만, 시작한 일정 409, 정원보다 많게·확정된 게스트보다 적게 400. 끄더라도 확정된 게스트는 남는다.
+  - 일정 양식(`pages/ScheduleForm.js`): 새 일정에 '한 번만 / 반복'. 반복이면 요일 버튼(월~일, 처음엔 모임 날짜의 요일), 매주·격주, 반복 끝나는 날(처음엔 8주 뒤), "일정 N개가 만들어져요 · 첫 날 ~ 마지막 날" 미리보기(`utils/repeat.js`, 서버와 같은 규칙). 반복이면 투표 마감·게스트 칸을 숨기고 "모자란 날 일정 창에서 켜면 돼요" 안내. 수정 화면에는 고르기가 없다(하루씩 수정).
+  - 일정 창(`components/ScheduleSheet.js` + 신규 `GuestNeedToggle.js`): 운영진에게는 시작 전 일정마다 게스트 칸이 보이고, '게스트 필요 켜기' → 인원 −/+ → 'N명 게스트 받기'. 켜진 일정은 '인원 바꾸기'·'게스트 필요 끄기'. 저장하면 일정 상세를 다시 받는다.
+  - 화면 문구 '급구' → '게스트 필요'(일정 카드 '게스트 필요 1/3 · 대기 2', 번개 카드 '게스트 필요', 홈 게스트 목록 '게스트 N자리'·'게스트 마감', 양식, 일정 창, 신청 목록). 서버가 화면에 내보내는 오류 문구도 바꿨다. 코드·API·테이블 이름은 그대로.
+  - 기획서: 반복 일정을 1단계 완료로 옮기고, 급구 → 게스트 필요 개념을 적고, 배포·개인정보처리방침·약관을 '출시 전 확인'으로 옮겼다(브랜든: "앱 출시전에 확인하는 걸로").
+- 이유: 브랜든 요청(2026-12-21). 브랜든 동호회가 일주일에 두 번 정기 모임을 한다.
+- 변경 파일: backend/lib/repeat.js(신규), backend/routes/schedules.js·scheduleGuests.js, backend/lib/schedules.js, backend/server.js, backend/tests/scheduleRepeat.test.js(신규)·scheduleGuests.test.js, frontend/src/pages/ScheduleForm.js, frontend/src/components/ScheduleSheet.js·GuestNeedToggle.js(신규)·ScheduleCard.js·MeetupCarousel.js·GuestScheduleList.js·GuestApplications.js, frontend/src/api/scheduleGuests.js, frontend/src/utils/repeat.js(신규)·repeat.test.js(신규), frontend/src/App.test.js, docs/PLANNING.md
+- 테스트: 통과 — 백엔드 380개(신규 12), 프론트엔드 161개(신규 10, 문구 바뀐 기존 테스트 수정). 프론트엔드 빌드(`CI=true npm run build`)도 통과.
+- 다음 할 일: 1단계에 남은 배포·개인정보처리방침·약관은 '출시 전 확인'으로 옮겨 밤 작업이 고르지 않는다. 다음은 2단계다. 첫 항목 '사진 업로드'는 저장소를 정해야 해서(결정 필요) 건너뛰고 '동호회 활동 지표'(회원 수, 최근 한 달 일정 수·참석률)부터 권한다. 브랜든이 다른 순서를 원하면 그것을 따른다.
+- 결정 필요: 없음(아래 기본값은 쉽게 바꿀 수 있다)
+  - 반복 한도: 첫 날짜부터 183일(약 6개월), 한 번에 60개. `backend/lib/repeat.js`·`frontend/src/utils/repeat.js` 상수.
+  - 격주: 첫 날짜가 있는 주(월요일 시작)를 1주차로 보고 1·3·5…주차에 만든다.
+  - 반복 끝나는 날 기본값: 모임 날짜 + 55일(8주).
+  - 반복 일정에는 투표 마감을 정하지 않는다(날짜마다 시작 전까지 투표).
+- 제안:
+  - 반복 묶음을 저장하지 않아서 "이 반복 일정 전부 지우기·시간 한꺼번에 바꾸기"는 아직 안 된다. 필요해지면 `schedules` 에 반복 묶음 칸(예: `repeat_group`)을 더하는 마이그레이션 하나면 된다.
+  - 6개월이 지나면 운영진이 반복을 다시 만들어야 한다. 끝나는 날이 가까워지면 일정 목록에 "반복이 곧 끝나요" 안내를 띄우면 좋겠다(위 묶음 칸이 있어야 한다).
+
 ## 2026-12-20
 - 한 일: 동호회 급구 3차(운영진 화면 + 내 일정). 이번으로 급구 기능이 운영진 설정 → 비회원 신청 → 운영진 승인 → 내 일정까지 이어져 로드맵 항목을 끝냈다.
   - 일정 등록·수정 화면(`pages/ScheduleForm.js`): '급구로 게스트 모집' 체크와 급구 인원 칸(1~99, 정원 이하, 수정 때는 이미 확정된 게스트 수 이상). 새 일정은 켰을 때만 `guest_slots` 를 보내고, 수정은 원래 급구 중이던 일정을 끌 때만 `guest_slots: null` 을 보낸다(급구가 아니던 일정은 키를 안 보내 서버가 그대로 둔다). 끌 때 "확정된 게스트는 그대로 참여" 안내.

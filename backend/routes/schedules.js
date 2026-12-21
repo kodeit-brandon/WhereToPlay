@@ -1,13 +1,17 @@
 /**
  * 일정·참석 API
  *   GET    /api/clubs/:clubId/schedules     동호회 일정 목록 (회원)
- *   POST   /api/clubs/:clubId/schedules     일정 등록 (회장·일정 관리 권한)
+ *   POST   /api/clubs/:clubId/schedules     일정 등록, 반복이면 날짜마다 여러 개 (회장·일정 관리 권한)
  *   GET    /api/schedules/:scheduleId       일정 상세 + 응답자 명단 (회원)
  *   POST   /api/schedules/:scheduleId/rsvp  참석 투표 (회원)
  *   PUT    /api/schedules/:scheduleId       일정 수정 (회장·일정 관리 권한)
+ *   PUT    /api/schedules/:scheduleId/guest-slots  그 날짜만 '게스트 필요' 켜기·끄기 (회장·일정 관리 권한)
  *   DELETE /api/schedules/:scheduleId       일정 삭제 (회장·일정 관리 권한)
  *   GET    /api/users/me/schedules          내 일정 모아보기
- *   GET    /api/meetups                     번개 모임 카드·급구 목록 (로그인 불필요)
+ *   GET    /api/meetups                     번개 모임 카드·게스트 필요 목록 (로그인 불필요)
+ *
+ * '급구'는 2026-12-21부터 화면에서 '게스트 필요'라고 부른다(브랜든: 정기 운동에 게스트를 초청하는 느낌).
+ * 코드·API 이름(guest_slots, schedule_guests 등)은 그대로 둔다.
  *
  * server.js 에서 분리했다(동작은 그대로). 주소가 여러 갈래라 '/api' 에 붙인다.
  *
@@ -20,10 +24,26 @@
 const express = require('express');
 const authMiddleware = require('../middleware/authMiddleware');
 const { myRoleFields } = require('../lib/clubAuth');
-const { idParamPlain } = require('../lib/params');
+const { idParamPlain, optionalInt } = require('../lib/params');
 const { createScheduleHelpers, RSVP_RESPONSES, SCHEDULE_SELECT, scheduleDto } = require('../lib/schedules');
+const { expandRepeatDates } = require('../lib/repeat');
 
-function createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }) {
+const DAY_MS = 86400000;
+/** 'YYYY-MM-DD' 에 days 일을 더한다 */
+function addDays(date, days) {
+  const [y, m, d] = date.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d) + days * DAY_MS).toISOString().slice(0, 10);
+}
+/** 두 'YYYY-MM-DD' 사이 날수 */
+function daysBetween(from, to) {
+  const t = (v) => {
+    const [y, m, d] = v.split('-').map(Number);
+    return Date.UTC(y, m - 1, d);
+  };
+  return Math.round((t(to) - t(from)) / DAY_MS);
+}
+
+function createSchedulesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth }) {
   const { getClubContext, getAuthorizedClubContext } = clubAuth;
   const { getScheduleDetail, validateScheduleInput } = createScheduleHelpers({ dbGet, dbAll });
   const router = express.Router();
@@ -68,15 +88,21 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }) {
 
   /**
    * POST /api/clubs/:clubId/schedules  (인증 + 회장 또는 일정 관리 권한)
-   * Body: { title, start_at, end_at?, venue_id?, capacity?, fee?, rsvp_deadline?, description?, guest_slots? }
-   *   - guest_slots: 급구로 받을 비회원 인원(1~99, 정원 이하). 생략·null 이면 급구하지 않는다.
+   * Body: { title, start_at, end_at?, venue_id?, capacity?, fee?, rsvp_deadline?, description?, guest_slots?, repeat? }
+   *   - guest_slots: '게스트 필요' 인원(비회원 게스트, 1~99, 정원 이하). 생략·null 이면 게스트를 받지 않는다.
    *   - 날짜는 'YYYY-MM-DDTHH:MM' (input[type=datetime-local] 형식) 또는 'YYYY-MM-DD HH:MM'
    *   - venue_id 생략 시 동호회 기본 장소
-   * 201 → { message, schedule }
+   *   - repeat: { weekdays: [0~6], interval_weeks: 1|2, until: 'YYYY-MM-DD' } 를 주면 반복 일정이다 (2026-12-21).
+   *     start_at 의 날짜부터 until 까지 고른 요일마다 같은 시각으로 일정을 하나씩 만든다(lib/repeat.js).
+   *     반복 일정에는 guest_slots·rsvp_deadline 을 줄 수 없다(400). 게스트는 매주 필요한 게 아니라서
+   *     사람이 모자란 날에만 일정 창에서 켠다(PUT /api/schedules/:id/guest-slots).
+   * 201 → { message, schedule }  (반복이면 { message, count, schedule_ids, schedule: 첫 일정 })
    */
   router.post('/clubs/:clubId/schedules', authMiddleware, async (req, res) => {
     const ctx = await getAuthorizedClubContext(Number(req.params.clubId), req.user.id, 'schedules');
     if (ctx.error) return res.status(ctx.status).json({ error: ctx.error });
+
+    if (req.body?.repeat != null) return createRepeatingSchedules(req, res, ctx);
 
     const parsed = await validateScheduleInput(req.body, ctx.club);
     if (parsed.error) return res.status(400).json({ error: parsed.error });
@@ -91,6 +117,62 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }) {
     const schedule = await getScheduleDetail(lastID, req.user.id);
     return res.status(201).json({ message: '새 일정이 등록되었습니다.', schedule });
   });
+
+  /** 반복 일정 만들기 (POST /api/clubs/:clubId/schedules 에 repeat 가 있을 때) */
+  async function createRepeatingSchedules(req, res, ctx) {
+    const body = req.body;
+    if (typeof body.repeat !== 'object' || Array.isArray(body.repeat)) {
+      return res.status(400).json({ error: '반복 설정이 올바르지 않습니다.' });
+    }
+    if (body.guest_slots != null && body.guest_slots !== '') {
+      return res.status(400).json({
+        error: "반복 일정에는 '게스트 필요'를 함께 정할 수 없어요. 사람이 모자란 날의 일정 창에서 켜 주세요.",
+      });
+    }
+    if (body.rsvp_deadline) {
+      return res.status(400).json({ error: '반복 일정에는 투표 마감을 정할 수 없어요. 날짜마다 모임 시작 전까지 투표할 수 있어요.' });
+    }
+    const { guest_slots: _g, rsvp_deadline: _d, repeat, ...rest } = body;
+    const parsed = await validateScheduleInput(rest, ctx.club);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    const d = parsed.data;
+
+    const firstDate = d.startAt.slice(0, 10);
+    const expanded = expandRepeatDates(firstDate, repeat);
+    if (expanded.error) return res.status(400).json({ error: expanded.error });
+
+    const startTime = d.startAt.slice(11);
+    const endOffset = d.endAt ? daysBetween(firstDate, d.endAt.slice(0, 10)) : null;
+    const endTime = d.endAt ? d.endAt.slice(11) : null;
+
+    // 모두 만들거나 하나도 안 만든다
+    const results = await dbTransaction(
+      expanded.dates.map((date) => ({
+        sql: `INSERT INTO schedules (club_id, venue_id, created_by, title, description, start_at, end_at, capacity, fee,
+                                     rsvp_deadline, guest_slots)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)`,
+        params: [
+          ctx.club.id,
+          d.venueId,
+          req.user.id,
+          d.title,
+          d.description,
+          `${date} ${startTime}`,
+          d.endAt ? `${addDays(date, endOffset)} ${endTime}` : null,
+          d.capacity,
+          d.fee,
+        ],
+      }))
+    );
+    const ids = results.map((r) => r.lastID);
+    const schedule = await getScheduleDetail(ids[0], req.user.id);
+    return res.status(201).json({
+      message: `반복 일정 ${ids.length}개를 등록했습니다.`,
+      count: ids.length,
+      schedule_ids: ids,
+      schedule,
+    });
+  }
 
   /**
    * GET /api/schedules/:scheduleId  (인증 + 해당 동호회 승인 회원)
@@ -201,7 +283,7 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }) {
 
     const guestSlots = d.guestSlotsGiven ? d.guestSlots : ctx.schedule.guest_slots;
     if (guestSlots != null && d.capacity != null && guestSlots > d.capacity) {
-      return res.status(400).json({ error: '급구 인원은 정원보다 많을 수 없습니다.' });
+      return res.status(400).json({ error: '게스트 인원은 정원보다 많을 수 없습니다.' });
     }
 
     const { cnt, guests } = await dbGet(
@@ -211,11 +293,11 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }) {
     );
     if (d.capacity != null && d.capacity < cnt + guests) {
       const total = cnt + guests;
-      const who = guests > 0 ? `회원 ${cnt}명과 급구 참가자 ${guests}명이` : `${cnt}명이`;
+      const who = guests > 0 ? `회원 ${cnt}명과 게스트 ${guests}명이` : `${cnt}명이`;
       return res.status(400).json({ error: `이미 ${who} 참석해요. 정원을 ${total}명 이상으로 설정해 주세요.` });
     }
     if (guestSlots != null && guestSlots < guests) {
-      return res.status(400).json({ error: `급구로 이미 ${guests}명이 확정됐어요. 급구 인원을 ${guests}명 이상으로 설정해 주세요.` });
+      return res.status(400).json({ error: `게스트가 이미 ${guests}명 확정됐어요. 게스트 인원을 ${guests}명 이상으로 설정해 주세요.` });
     }
 
     await dbRun(
@@ -228,7 +310,43 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }) {
   });
 
   /**
-   * DELETE /api/schedules/:scheduleId  (회장 또는 일정 관리 권한) — 참석 투표(rsvps)·급구 신청도 함께 삭제
+   * PUT /api/schedules/:scheduleId/guest-slots  (회장 또는 일정 관리 권한, 2026-12-21)
+   * Body: { guest_slots: 1~99 | null }
+   * 그 날짜 일정만 '게스트 필요'를 켜거나(인원) 끈다(null). 전체 수정 양식을 열지 않고 일정 창에서 바로 바꾸는 용도.
+   * 정원보다 많게, 이미 확정된 게스트 수보다 적게는 못 정한다(400). 시작한 일정은 409.
+   * 끄더라도 이미 확정된 게스트는 그대로 참여한다.
+   * 200 → { message, schedule }
+   */
+  router.put('/schedules/:scheduleId/guest-slots', authMiddleware, async (req, res) => {
+    const ctx = await getScheduleManageContext(req.params.scheduleId, req.user.id);
+    if (ctx.error) return res.status(ctx.status).json({ error: ctx.error });
+    if (ctx.schedule.is_started === 1) return res.status(409).json({ error: '이미 시작했거나 지난 일정은 바꿀 수 없습니다.' });
+
+    if (!req.body || !Object.prototype.hasOwnProperty.call(req.body, 'guest_slots')) {
+      return res.status(400).json({ error: 'guest_slots 를 보내 주세요. 끄려면 null 입니다.' });
+    }
+    const slots = optionalInt(req.body.guest_slots, 1, 99);
+    if (slots === undefined) return res.status(400).json({ error: '게스트 인원은 1~99명 사이로 입력해 주세요.' });
+    if (slots != null && ctx.schedule.capacity != null && slots > ctx.schedule.capacity) {
+      return res.status(400).json({ error: `게스트 인원은 정원(${ctx.schedule.capacity}명)보다 많을 수 없습니다.` });
+    }
+    if (slots != null) {
+      const { guests } = await dbGet(
+        "SELECT COUNT(*) AS guests FROM schedule_guests WHERE schedule_id = ? AND status = 'approved'",
+        [ctx.schedule.id]
+      );
+      if (slots < guests) {
+        return res.status(400).json({ error: `게스트가 이미 ${guests}명 확정됐어요. ${guests}명 이상으로 정해 주세요.` });
+      }
+    }
+
+    await dbRun('UPDATE schedules SET guest_slots = ? WHERE id = ?', [slots, ctx.schedule.id]);
+    const message = slots == null ? "'게스트 필요'를 껐어요." : `'게스트 필요'를 켰어요. (${slots}명)`;
+    return res.json({ message, schedule: await getScheduleDetail(ctx.schedule.id, req.user.id) });
+  });
+
+  /**
+   * DELETE /api/schedules/:scheduleId  (회장 또는 일정 관리 권한) — 참석 투표(rsvps)·게스트 신청도 함께 삭제
    */
   router.delete('/schedules/:scheduleId', authMiddleware, async (req, res) => {
     const ctx = await getScheduleManageContext(req.params.scheduleId, req.user.id);

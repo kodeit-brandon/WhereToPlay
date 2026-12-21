@@ -149,9 +149,9 @@ function createScheduleHelpers({ dbGet, dbAll }) {
     if (capacity === undefined) return { error: '정원은 1~999 사이의 숫자로 입력해 주세요.' };
     if (fee === undefined) return { error: '참가비는 0~1,000,000원 사이로 입력해 주세요.' };
     if (venueId === undefined) return { error: '잘못된 장소입니다.' };
-    if (guestSlots === undefined) return { error: '급구 인원은 1~99명 사이로 입력해 주세요.' };
+    if (guestSlots === undefined) return { error: '게스트 인원은 1~99명 사이로 입력해 주세요.' };
     if (guestSlots != null && capacity != null && guestSlots > capacity) {
-      return { error: '급구 인원은 정원보다 많을 수 없습니다.' };
+      return { error: '게스트 인원은 정원보다 많을 수 없습니다.' };
     }
 
     const finalVenueId = venueId ?? club.venue_id;

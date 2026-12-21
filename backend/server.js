@@ -347,7 +347,7 @@ app.get('/api/me/clubs', authMiddleware, async (req, res) => {
 /* 일정(스케줄) & 참석 투표(RSVP), 내 일정, 번개 모임 (routes/schedules.js) */
 /* ------------------------------------------------------------------ */
 
-app.use('/api', createSchedulesRouter({ dbGet, dbAll, dbRun, clubAuth }));
+app.use('/api', createSchedulesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth }));
 // 동호회 급구: 비회원 참여 신청·운영진 승인 (routes/scheduleGuests.js)
 app.use('/api', createScheduleGuestsRouter({ dbGet, dbAll, dbRun, clubAuth }));
 

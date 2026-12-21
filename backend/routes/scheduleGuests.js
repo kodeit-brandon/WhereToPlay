@@ -65,10 +65,10 @@ function createScheduleGuestsRouter({ dbGet, dbAll, dbRun, clubAuth }) {
 
   /** 지금 급구 신청을 받을 수 없는 이유 (받을 수 있으면 null) */
   function closedReason(s) {
-    if (s.guest_slots == null) return '급구 중인 일정이 아닙니다.';
+    if (s.guest_slots == null) return '게스트를 받는 일정이 아닙니다.';
     if (s.is_started === 1) return '이미 시작했거나 지난 일정입니다.';
     if (s.is_deadline_passed === 1) return '참여 신청이 마감된 일정입니다.';
-    if (s.guest_count >= s.guest_slots) return '급구 인원이 모두 찼어요.';
+    if (s.guest_count >= s.guest_slots) return '게스트 자리가 모두 찼어요.';
     if (s.capacity != null && s.attend_count + s.guest_count >= s.capacity) return '일정 정원이 모두 찼어요.';
     return null;
   }
@@ -93,7 +93,7 @@ function createScheduleGuestsRouter({ dbGet, dbAll, dbRun, clubAuth }) {
     const s = loaded.schedule;
 
     const mine = await myApplication(req.user.id, s.id);
-    if (s.guest_slots == null && !mine) return res.status(404).json({ error: '급구 중인 일정이 아닙니다.' });
+    if (s.guest_slots == null && !mine) return res.status(404).json({ error: '게스트를 받는 일정이 아닙니다.' });
 
     const reason = closedReason(s);
     return res.json({
@@ -135,9 +135,9 @@ function createScheduleGuestsRouter({ dbGet, dbAll, dbRun, clubAuth }) {
       return res.status(400).json({ error: `한마디는 ${MESSAGE_MAX}자 이내로 입력해 주세요.` });
     }
 
-    if (s.guest_slots == null) return res.status(404).json({ error: '급구 중인 일정이 아닙니다.' });
+    if (s.guest_slots == null) return res.status(404).json({ error: '게스트를 받는 일정이 아닙니다.' });
     if (await isClubMember(s, req.user.id)) {
-      return res.status(409).json({ error: '동호회 회원은 급구 신청 대신 참석 투표를 해 주세요.' });
+      return res.status(409).json({ error: '동호회 회원은 게스트 신청 대신 참석 투표를 해 주세요.' });
     }
 
     const mine = await myApplication(req.user.id, s.id);
@@ -277,7 +277,7 @@ function createScheduleGuestsRouter({ dbGet, dbAll, dbRun, clubAuth }) {
     if (await isClubMember(s, app.user_id)) {
       return res.status(409).json({ error: '신청자가 이미 동호회 회원이에요. 참석 투표로 참여하게 해 주세요.' });
     }
-    if (s.guest_slots == null) return res.status(409).json({ error: '급구를 끈 일정이라 승인할 수 없어요.' });
+    if (s.guest_slots == null) return res.status(409).json({ error: "'게스트 필요'를 끈 일정이라 승인할 수 없어요." });
 
     // 인원 확인과 승인을 한 문장으로 처리한다 (참석 투표와 같은 방식)
     const { changes } = await dbRun(
@@ -295,7 +295,7 @@ function createScheduleGuestsRouter({ dbGet, dbAll, dbRun, clubAuth }) {
       [req.user.id, app.id]
     );
     if (changes === 0) {
-      return res.status(409).json({ error: '급구 인원이나 일정 정원이 모두 찼어요. 인원을 늘린 뒤 승인해 주세요.' });
+      return res.status(409).json({ error: '게스트 자리나 일정 정원이 모두 찼어요. 인원을 늘린 뒤 승인해 주세요.' });
     }
     return res.json({ message: '참여를 확정했어요.', application: await getApplication(app.id) });
   });

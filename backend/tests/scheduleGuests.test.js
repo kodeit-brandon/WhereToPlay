@@ -133,7 +133,7 @@ describe('일정에 급구 인원 정하기', () => {
     const id = await newGuestSchedule({ guestSlots: 4, capacity: 10 });
     const res = await updateSchedule(id, { title: '정원 줄이기', start_at: localAfter(3), capacity: 3 });
     expect(res.status).toBe(400);
-    expect(res.body.error).toContain('급구 인원');
+    expect(res.body.error).toContain('게스트 인원');
   });
 });
 
@@ -369,7 +369,7 @@ describe('인원 한도', () => {
 
     const late = await apply(id, {}, USERS.admin);
     expect(late.status).toBe(409);
-    expect(late.body.error).toContain('급구 인원');
+    expect(late.body.error).toContain('게스트 자리');
 
     // 급구 인원을 늘리면 승인된다
     expect((await updateSchedule(id, { title: '늘리기', start_at: localAfter(3), capacity: 10, guest_slots: 2 })).status).toBe(200);
@@ -396,7 +396,7 @@ describe('인원 한도', () => {
     // 정원을 회원+급구 합보다 적게 줄일 수 없다
     const shrink = await updateSchedule(id, { title: '정원', start_at: localAfter(3), capacity: 1, guest_slots: 1 });
     expect(shrink.status).toBe(400);
-    expect(shrink.body.error).toContain('급구 참가자');
+    expect(shrink.body.error).toContain('게스트');
 
     // 이미 참석한 회원은 참석을 유지할 수 있다
     expect((await rsvp(id, 'attend', USERS.yuna)).status).toBe(200);

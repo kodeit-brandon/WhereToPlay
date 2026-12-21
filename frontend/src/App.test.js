@@ -66,12 +66,14 @@ const CLUBS_RESPONSE = {
       recruit_status: 'recruiting', is_new: true, member_count: 4, max_members: 30,
       monthly_fee: 20000, skill_level: '초보~중수', activity_time: '매주 토 09:00~12:00',
       owner: { id: 1, nickname: '민수' },
+      activity: { recent_schedule_count: 8, avg_attendance: 12.4, attendance_rate: 41 },
     },
     {
       id: 4, name: '반포 3on3', description: null, is_public: true,
       recruit_status: 'closed', is_new: false, member_count: 2, max_members: 10,
       monthly_fee: 0, skill_level: '중수~고수', activity_time: '매주 토 16:00~19:00',
       owner: { id: 5, nickname: '동현' },
+      activity: { recent_schedule_count: 0, avg_attendance: null, attendance_rate: null },
     },
   ],
 };
@@ -383,6 +385,11 @@ test('동호회 카드에 상태 뱃지, 회원 수, 실력, 활동 시간, 버�
   expect(screen.getByText('매주 토 09:00~12:00')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: '가입/문의' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: '문의하기' })).toBeInTheDocument();
+  // 최근 한 달 활동: 일정이 있으면 일정 수·평균 인원·참석률, 없으면 '일정 없음'만
+  expect(screen.getByText('최근 한 달 일정 8번 · 평균 12명')).toBeInTheDocument();
+  expect(screen.getByText('41%')).toBeInTheDocument();
+  expect(screen.getByText('최근 한 달 일정 없음')).toBeInTheDocument();
+  expect(screen.getAllByText('참석률')).toHaveLength(1);
 
   fireEvent.click(screen.getByRole('button', { name: '마감' }));
   expect(screen.queryByText('잠실 셔틀콕즈')).not.toBeInTheDocument();

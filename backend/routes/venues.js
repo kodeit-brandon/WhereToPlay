@@ -23,6 +23,7 @@ const { optionalAuth } = authMiddleware;
 const { MAX_PENDING_REPORTS, VENUE_SPORTS_SQL } = require('../lib/venues');
 const { RECRUIT_STATUS_LABEL } = require('../lib/clubs');
 const { loadClubActivity, activityFor } = require('../lib/clubActivity');
+const { parseClubFilter, findMatchingClubIds } = require('../lib/clubFilter');
 
 const DEFAULT_LIST_LIMIT = 300;
 const MAX_LIST_LIMIT = 500;
@@ -72,12 +73,18 @@ function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
    *   bounds=남서위도,남서경도,북동위도,북동경도   지도에 보이는 영역 안의 장소만 (예: 37.49,127.05,37.53,127.12)
    *   near=37.5133,127.1001   이 좌표에서 가까운 순으로 정렬하고 각 장소에 distance_km(대략 거리, 소수 둘째 자리)를 붙인다
    *                           (동호회 개설·일정 등록의 장소 고르기에서 내 동네 기준으로 쓴다)
-   *   limit=300               최대 개수 (1~500). bounds·q·near 중 하나라도 보낼 때 기본 300, 셋 다 없으면 제한 없음(예전 동작)
+   *   skill=beginner,intermediate   동호회 실력 (beginner 초보, intermediate 중수, advanced 고수 — 하나라도 걸치면 포함)
+   *   days=2,4                동호회 활동 요일 (0 일 ~ 6 토 — 하나라도 모이면 포함)
+   *   fee_max=30000           동호회 월 회비 상한(원). 0 이면 회비 없는 동호회만
+   *                           위 셋(동호회 조건) 중 하나라도 보내면 조건에 모두 맞는 동호회가 있는 장소만 주고,
+   *                           clubs·club_count 도 맞는 동호회만 센다. 실력·요일을 읽는 규칙은 lib/clubFilter.js
+   *   limit=300               최대 개수 (1~500). bounds·q·near·동호회 조건 중 하나라도 보낼 때 기본 300, 없으면 제한 없음(예전 동작)
    * 개수가 limit 를 넘으면 limit 개만 주고 응답 헤더 X-Venues-Truncated: 1 을 붙인다 (지도를 확대하라고 안내).
    * 로그인 토큰을 보내면 각 동호회의 내 가입 상태(my_status)도 포함된다.
    * 200 → [{ id, name, sport(대표 종목), sports(이 장소의 모든 종목, 대표 종목이 맨 앞), address, lat, lng, phone, description, image_url, club_count,
    *          distance_km(near 를 보냈을 때만),
-   *          clubs: [{ id, name, description, recruit_status, member_count, max_members, is_public, my_status }] }]
+   *          clubs: [{ id, name, description, recruit_status, member_count, max_members, monthly_fee, skill_level, activity_time,
+   *                    is_public, my_status }] }]
    */
   router.get('/', optionalAuth, async (req, res) => {
     const sport = req.query.sport ? String(req.query.sport).trim() : '';
@@ -85,6 +92,8 @@ function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
     const where = ["v.status = 'approved'"];
     const params = [];
     let limit = null;
+    const { filter: clubFilter, error: filterError } = parseClubFilter(req.query);
+    if (filterError) return res.status(400).json({ error: filterError });
     if (req.query.bounds !== undefined) {
       const bounds = parseBounds(req.query.bounds);
       if (!bounds) {
@@ -114,11 +123,21 @@ function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
       where.push('EXISTS (SELECT 1 FROM venue_sports vsf WHERE vsf.venue_id = v.id AND vsf.sport = ?)');
       params.push(sport);
     }
+    // 동호회 조건: 맞는 동호회를 먼저 고르고, 그 동호회가 있는 장소만 남긴다
+    let clubIds = null; // null 이면 조건 없음
+    if (clubFilter) {
+      clubIds = await findMatchingClubIds(dbAll, clubFilter, { where, params });
+      if (clubIds.length === 0) return res.json([]);
+      where.push('EXISTS (SELECT 1 FROM clubs cf WHERE cf.venue_id = v.id AND cf.id = ANY(?::int[]))');
+      params.push(clubIds);
+      limit = limit ?? DEFAULT_LIST_LIMIT;
+    }
     if (q) {
       const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
       where.push(`(v.name ILIKE ? ESCAPE '\\' OR v.address ILIKE ? ESCAPE '\\'
-                   OR EXISTS (SELECT 1 FROM clubs cq WHERE cq.venue_id = v.id AND cq.name ILIKE ? ESCAPE '\\'))`);
-      params.push(like, like, like);
+                   OR EXISTS (SELECT 1 FROM clubs cq WHERE cq.venue_id = v.id AND cq.name ILIKE ? ESCAPE '\\'
+                              ${clubIds ? 'AND cq.id = ANY(?::int[])' : ''}))`);
+      params.push(like, like, like, ...(clubIds ? [clubIds] : []));
       limit = limit ?? DEFAULT_LIST_LIMIT;
     }
 
@@ -126,13 +145,13 @@ function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
     const distanceParams = near ? [near.lat, near.lng, near.lat] : [];
     const venues = await dbAll(
       `SELECT v.id, v.name, v.sport, ${VENUE_SPORTS_SQL} AS sports, v.address, v.lat, v.lng, v.phone, v.description, v.image_url,
-              (SELECT COUNT(*) FROM clubs c WHERE c.venue_id = v.id) AS club_count
+              (SELECT COUNT(*) FROM clubs c WHERE c.venue_id = v.id${clubIds ? ' AND c.id = ANY(?::int[])' : ''}) AS club_count
               ${near ? `, ${DISTANCE_KM_SQL} AS distance_km` : ''}
        FROM venues v
        WHERE ${where.join(' AND ')}
        ORDER BY ${near ? 'distance_km, v.id' : 'v.id'}
        ${limit ? 'LIMIT ?' : ''}`,
-      [...distanceParams, ...params, ...(limit ? [limit + 1] : [])]
+      [...(clubIds ? [clubIds] : []), ...distanceParams, ...params, ...(limit ? [limit + 1] : [])]
     );
     if (limit && venues.length > limit) {
       venues.length = limit;
@@ -149,12 +168,14 @@ function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
     const ids = venues.map((v) => v.id);
     const clubs = await dbAll(
       `SELECT c.id, c.venue_id, c.name, c.description, c.recruit_status, c.max_members, c.is_public,
+              c.monthly_fee, c.skill_level, c.activity_time,
               (SELECT COUNT(*) FROM club_members m WHERE m.club_id = c.id AND m.status = 'approved') AS member_count,
               (SELECT me.status FROM club_members me WHERE me.club_id = c.id AND me.user_id = ?) AS my_status
        FROM clubs c
        WHERE c.venue_id IN (${ids.map(() => '?').join(',')})
+         ${clubIds ? 'AND c.id = ANY(?::int[])' : ''}
        ORDER BY CASE c.recruit_status WHEN 'recruiting' THEN 0 WHEN 'closing_soon' THEN 1 ELSE 2 END, c.id`,
-      [req.user?.id ?? null, ...ids]
+      [req.user?.id ?? null, ...ids, ...(clubIds ? [clubIds] : [])]
     );
     const byVenue = new Map(ids.map((id) => [id, []]));
     clubs.forEach((c) =>
@@ -166,6 +187,9 @@ function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
         recruit_status_label: RECRUIT_STATUS_LABEL[c.recruit_status],
         member_count: c.member_count,
         max_members: c.max_members,
+        monthly_fee: c.monthly_fee,
+        skill_level: c.skill_level,
+        activity_time: c.activity_time,
         is_public: c.is_public === 1,
         my_status: c.my_status ?? null,
       })

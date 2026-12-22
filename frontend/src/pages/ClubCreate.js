@@ -12,6 +12,8 @@ import VenueSearchPicker from '../components/VenueSearchPicker';
 
 const NAME_MAX = 30;
 const INTRO_MAX = 60;
+// 누르면 실력 칸에 그대로 들어간다. 탐색의 실력 조건이 읽을 수 있는 말이다 (backend/lib/clubFilter.js)
+const SKILL_PRESETS = ['누구나', '초보', '초보~중수', '중수 이상'];
 
 const fieldBox =
   'w-full px-4 py-3 min-h-[52px] rounded-xl bg-white text-[15px] text-gray-900 placeholder-gray-400 border border-gray-200 outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10';
@@ -326,6 +328,26 @@ export default function ClubCreate() {
             <div className="grid grid-cols-2 gap-3">
               <TextField id="skillLevel" name="skillLevel" label="실력" placeholder="예) 초보~중수" maxLength={20} value={form.skillLevel} onChange={onChange} />
               <TextField id="activityTime" name="activityTime" label="주 활동 시간" placeholder="예) 매주 토 오전" maxLength={30} value={form.activityTime} onChange={onChange} />
+            </div>
+            <div>
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="실력 빠른 선택">
+                {SKILL_PRESETS.map((label) => {
+                  const on = form.skillLevel.trim() === label;
+                  return (
+                    <button
+                      key={label}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => setForm((f) => ({ ...f, skillLevel: on ? '' : label }))}
+                      className={`h-8 px-3 rounded-full text-xs font-semibold border transition-colors
+                        ${on ? 'bg-brand-500 text-white border-brand-500' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-1.5 pl-1 text-xs text-gray-400">실력과 요일을 적어 두면 조건으로 찾는 사람에게 보여요.</p>
             </div>
 
             {/* 선택 정보: 정원·월 회비. 비워 두면 동호회 화면에 '제한 없음'·'회비 없음'으로 보인다 */}

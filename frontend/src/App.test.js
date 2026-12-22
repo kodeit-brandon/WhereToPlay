@@ -1020,6 +1020,19 @@ describe('동호회 만들기', () => {
     expect(screen.getByRole('link', { name: /새 일정 만들기/ })).toBeInTheDocument();
   });
 
+  test('실력 빠른 선택을 누르면 실력 칸에 들어가고, 다시 누르면 지워진다', async () => {
+    renderApp('/clubs/new');
+    const presets = await screen.findByRole('group', { name: '실력 빠른 선택' });
+    fireEvent.click(within(presets).getByRole('button', { name: '초보~중수' }));
+    expect(screen.getByLabelText('실력')).toHaveValue('초보~중수');
+    expect(within(presets).getByRole('button', { name: '초보~중수' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.change(screen.getByLabelText('실력'), { target: { value: 'C조 이상' } }); // 직접 적어도 된다
+    expect(within(presets).getByRole('button', { name: '초보~중수' })).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(within(presets).getByRole('button', { name: '누구나' }));
+    fireEvent.click(within(presets).getByRole('button', { name: '누구나' }));
+    expect(screen.getByLabelText('실력')).toHaveValue('');
+  });
+
   test('장소를 고르지 않거나 이름이 짧으면 제출하지 않는다', async () => {
     renderApp('/clubs/new');
     await screen.findByRole('radio', { name: /잠실 배드민턴 체육관/ });
@@ -2100,6 +2113,90 @@ describe('탐색: 풀스크린 지도 + 플로팅 검색·종목 칩 + 바텀시
     await waitFor(() => expect(screen.queryByText('성수 루프탑 풋살장')).not.toBeInTheDocument());
     expect(screen.getByText('잠실 배드민턴 체육관')).toBeInTheDocument();
     expect(screen.getByText("'새벽콕' 검색 결과 1곳")).toBeInTheDocument();
+  });
+
+  describe('동호회 조건 (실력·활동 요일·월 회비)', () => {
+    const lastVenueQuery = () => {
+      const urls = axios.get.mock.calls.map(([u]) => u).filter((u) => u.includes('/api/venues'));
+      return new URLSearchParams(urls[urls.length - 1].split('?')[1] || '');
+    };
+
+    test('조건을 골라 적용하면 서버에 보내고, 제목·요약이 조건 결과로 바뀐다', async () => {
+      renderApp('/explore');
+      await screen.findByRole('button', { name: '주변 구장 2곳 보기' });
+      expect(lastVenueQuery().has('skill')).toBe(false);
+
+      fireEvent.click(screen.getByRole('button', { name: '동호회 조건' }));
+      const sheet = await screen.findByRole('dialog', { name: '동호회 조건' });
+      expect(within(sheet).getByRole('button', { name: '초기화' })).toBeDisabled();
+      fireEvent.click(within(sheet).getByRole('button', { name: '초보' }));
+      fireEvent.click(within(sheet).getByRole('button', { name: '목요일' }));
+      fireEvent.click(within(sheet).getByRole('button', { name: '화요일' }));
+      fireEvent.click(within(sheet).getByRole('button', { name: '3만원 이하' }));
+      // 적용하기 전에는 검색하지 않는다
+      expect(lastVenueQuery().has('skill')).toBe(false);
+      fireEvent.click(within(sheet).getByRole('button', { name: '적용하기' }));
+
+      await waitFor(() => expect(lastVenueQuery().get('skill')).toBe('beginner'));
+      expect(lastVenueQuery().get('days')).toBe('2,4');
+      expect(lastVenueQuery().get('fee_max')).toBe('30000');
+      expect(lastVenueQuery().has('bounds')).toBe(true); // 지도 영역 조건은 그대로
+      expect(screen.queryByRole('dialog', { name: '동호회 조건' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '동호회 조건 3개 적용 중' })).toBeInTheDocument();
+      expect(await screen.findByText('조건에 맞는 동호회 2개')).toBeInTheDocument();
+      expect(screen.getByText('초보 · 화·목 · 3만원 이하')).toBeInTheDocument();
+    });
+
+    test('회비 없음(0원)도 조건으로 보내고, 닫기만 하면 고르던 값은 버린다', async () => {
+      renderApp('/explore?fee=0');
+      await waitFor(() => expect(lastVenueQuery().get('fee_max')).toBe('0'));
+      fireEvent.click(screen.getByRole('button', { name: '동호회 조건 1개 적용 중' }));
+      let sheet = await screen.findByRole('dialog', { name: '동호회 조건' });
+      expect(within(sheet).getByRole('button', { name: '회비 없음' })).toHaveAttribute('aria-pressed', 'true');
+      fireEvent.click(within(sheet).getByRole('button', { name: '고수' }));
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: '동호회 조건' })).not.toBeInTheDocument());
+      expect(lastVenueQuery().has('skill')).toBe(false);
+      fireEvent.click(screen.getByRole('button', { name: '동호회 조건 1개 적용 중' }));
+      sheet = await screen.findByRole('dialog', { name: '동호회 조건' });
+      expect(within(sheet).getByRole('button', { name: '고수' })).toHaveAttribute('aria-pressed', 'false');
+    });
+
+    test('맞는 동호회가 없으면 안내와 조건 지우기가 보이고, 지우면 전체가 다시 나온다', async () => {
+      const base = axios.get.getMockImplementation();
+      axios.get.mockImplementation((url, opts) =>
+        url.includes('/api/venues') && url.includes('skill=') ? Promise.resolve({ data: [] }) : base(url, opts)
+      );
+      renderApp('/explore?view=list&skill=advanced');
+      expect(await screen.findByText('이 지역에는 조건에 맞는 동호회가 없어요.')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: '조건 지우기' }));
+      expect(await screen.findByText('주변 구장 2곳')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '동호회 조건' })).toBeInTheDocument();
+      expect(screen.getByRole('list', { name: '검색 결과' })).toBeInTheDocument();
+    });
+
+    test('핀을 눌렀을 때 요약 카드의 동호회마다 실력·활동 시간·회비가 보인다', async () => {
+      installFakeKakaoMap();
+      const base = axios.get.getMockImplementation();
+      axios.get.mockImplementation((url, opts) =>
+        url.includes('/api/venues')
+          ? Promise.resolve({
+              data: [
+                {
+                  ...EXPLORE_VENUES[0],
+                  club_count: 1,
+                  clubs: [{ ...EXPLORE_VENUES[0].clubs[1], skill_level: 'C조 이상', activity_time: '평일 06:00~08:00', monthly_fee: 15000 }],
+                },
+              ],
+            })
+          : base(url, opts)
+      );
+      renderApp('/explore?skill=intermediate');
+      fireEvent.click(await screen.findByRole('button', { name: '잠실 배드민턴 체육관 지도 핀' }));
+      const summary = await screen.findByRole('region', { name: '잠실 배드민턴 체육관 요약' });
+      expect(within(summary).getByText('조건에 맞는 동호회 1개')).toBeInTheDocument();
+      expect(within(summary).getByText('C조 이상 · 평일 06:00~08:00 · 월 15,000원')).toBeInTheDocument();
+    });
   });
 
   test('목록 카드의 동호회 칩: 내 동호회는 상세로, 아니면 장소 메뉴판(가입/문의)으로 연결된다', async () => {

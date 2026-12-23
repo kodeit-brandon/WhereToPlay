@@ -16,6 +16,7 @@ const { createSignToken } = require('./lib/users');
 const { createVenueHelpers, MAX_PENDING_REPORTS } = require('./lib/venues');
 const createSchedulesRouter = require('./routes/schedules');
 const createScheduleGuestsRouter = require('./routes/scheduleGuests');
+const createInquiriesRouter = require('./routes/inquiries');
 const { pendingMigrations } = require('./lib/migrate');
 const { createRepeatFiller, startRepeatScheduler } = require('./lib/repeatFill');
 const {
@@ -27,6 +28,7 @@ const {
   myRoleFields,
 } = require('./lib/clubAuth');
 const { optionalInt, idParamPlain } = require('./lib/params');
+const { MESSAGE_MAX_LENGTH, MESSAGE_SELECT, messageDto, parseMessagePage, loadMessages } = require('./lib/chat');
 
 const PORT = process.env.PORT || 5001;
 const DATABASE_URL = process.env.DATABASE_URL;
@@ -351,13 +353,14 @@ app.get('/api/me/clubs', authMiddleware, async (req, res) => {
 app.use('/api', createSchedulesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth }));
 // 동호회 급구: 비회원 참여 신청·운영진 승인 (routes/scheduleGuests.js)
 app.use('/api', createScheduleGuestsRouter({ dbGet, dbAll, dbRun, clubAuth }));
+// 가입 전 문의: 비회원과 운영진의 문의방 (routes/inquiries.js)
+app.use('/api', createInquiriesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth }));
 
 /* ------------------------------------------------------------------ */
 /* 동호회 단체 채팅 — 승인된 회원 전용 (REST: 이전 기록 / Socket.io: 실시간) */
 /* ------------------------------------------------------------------ */
 // 메시지 시각은 일정과 같이 현지 시각(KST) 'YYYY-MM-DD HH:MM:SS' 로 저장한다.
 
-const MESSAGE_MAX_LENGTH = 1000;
 const chatRoomName = (clubId) => `club:${clubId}`;
 
 /** 동호회 단체방 id (없으면 만든다) */
@@ -370,21 +373,6 @@ async function getClubRoomId(clubId) {
   return (await find()).id;
 }
 
-const MESSAGE_SELECT = `
-  SELECT m.id, m.room_id, m.content, m.type, m.created_at,
-         u.id AS sender_id, u.nickname AS sender_nickname, u.profile_image AS sender_profile_image
-  FROM messages m JOIN users u ON u.id = m.sender_id`;
-
-// 개인정보 보호: 보낸 사람은 닉네임/프로필 이미지만 공개
-const messageDto = (m) => ({
-  id: m.id,
-  room_id: m.room_id,
-  type: m.type,
-  content: m.content,
-  created_at: m.created_at,
-  sender: { id: m.sender_id, nickname: m.sender_nickname, profile_image: m.sender_profile_image },
-});
-
 /**
  * GET /api/clubs/:clubId/chat/messages?before=<messageId>&limit=50  (인증 + 승인된 회원)
  * 최신 메시지 limit개를 시간 순(오래된 → 최신)으로. before를 주면 그보다 이전 메시지(무한 스크롤용)
@@ -394,28 +382,17 @@ app.get('/api/clubs/:clubId/chat/messages', authMiddleware, async (req, res) => 
   const ctx = await getClubContext(Number(req.params.clubId), req.user.id);
   if (ctx.error) return res.status(ctx.status).json({ error: ctx.error });
 
-  const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
-  const before = req.query.before ? Number(req.query.before) : null;
-  if (before !== null && (!Number.isInteger(before) || before <= 0)) {
-    return res.status(400).json({ error: '잘못된 before 값입니다.' });
-  }
+  const page = parseMessagePage(req.query);
+  if (page.error) return res.status(400).json({ error: page.error });
 
   const roomId = await getClubRoomId(ctx.club.id);
-  const rows = await dbAll(
-    `${MESSAGE_SELECT}
-     WHERE m.room_id = ? ${before ? 'AND m.id < ?' : ''}
-     ORDER BY m.id DESC
-     LIMIT ?`,
-    before ? [roomId, before, limit + 1] : [roomId, limit + 1]
-  );
-  const hasMore = rows.length > limit;
-  const messages = rows.slice(0, limit).reverse().map(messageDto);
+  const { messages, has_more } = await loadMessages(dbAll, roomId, page);
 
   return res.json({
     room_id: roomId,
     club: { id: ctx.club.id, name: ctx.club.name, member_count: ctx.club.member_count },
     messages,
-    has_more: hasMore,
+    has_more,
   });
 });
 
@@ -781,7 +758,7 @@ app.put('/api/clubs/:clubId/transfer', authMiddleware, async (req, res) => {
 
 /**
  * DELETE /api/clubs/:clubId  (회장 전용) — 동호회 폐쇄
- * 일정·참석 투표·회비 장부·채팅(메시지·방)·멤버·직책을 지우고 동호회를 삭제한다 (하나의 트랜잭션).
+ * 일정·참석 투표·회비 장부·채팅과 문의(메시지·방)·멤버·직책을 지우고 동호회를 삭제한다 (하나의 트랜잭션).
  * 200 → { message }
  */
 app.delete('/api/clubs/:clubId', authMiddleware, async (req, res) => {
@@ -796,7 +773,7 @@ app.delete('/api/clubs/:clubId', authMiddleware, async (req, res) => {
     { sql: 'DELETE FROM schedules WHERE club_id = ?', params: [id] },
     { sql: 'DELETE FROM schedule_repeats WHERE club_id = ?', params: [id] },
     { sql: 'DELETE FROM ledgers WHERE club_id = ?', params: [id] },
-    { sql: "DELETE FROM messages WHERE room_id IN (SELECT id FROM chat_rooms WHERE type = 'club' AND club_id = ?)", params: [id] },
+    { sql: 'DELETE FROM messages WHERE room_id IN (SELECT id FROM chat_rooms WHERE club_id = ?)', params: [id] },
     { sql: 'DELETE FROM chat_rooms WHERE club_id = ?', params: [id] },
     { sql: 'DELETE FROM club_members WHERE club_id = ?', params: [id] },
     { sql: 'DELETE FROM club_roles WHERE club_id = ?', params: [id] },

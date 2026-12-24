@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { CalendarX2, ChevronDown, ChevronRight, KeyRound, MonitorCog } from 'lucide-react';
+import { CalendarX2, ChevronDown, ChevronRight, KeyRound, MessagesSquare, MonitorCog } from 'lucide-react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import BottomNav from '../components/BottomNav';
 import MyScheduleCard from '../components/MyScheduleCard';
 import { useAuth } from '../auth/AuthContext';
 import { changePassword, fetchMySchedules, updateProfile } from '../api/me';
+import { fetchMyInquiries } from '../api/inquiries';
 import { errorMessage } from '../api/auth';
 
 const NICKNAME_MAX = 20;
@@ -218,6 +219,36 @@ function UpcomingSchedules() {
   );
 }
 
+/* ---------- 내 문의 (동호회에 보낸 가입 전 문의) ---------- */
+function MyInquiriesLink() {
+  const [newReplies, setNewReplies] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    // 새 답변 수를 못 받아도 목록으로 가는 길은 남긴다
+    fetchMyInquiries()
+      .then((res) => !cancelled && setNewReplies(res.new_reply_count))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return (
+    <Link
+      to="/my/inquiries"
+      className="mx-4 mt-3 flex items-center gap-2 px-5 py-4 bg-white rounded-2xl shadow-card text-sm font-bold text-gray-700 hover:bg-gray-50 transition-colors"
+    >
+      <MessagesSquare className="w-4 h-4 text-gray-400" aria-hidden="true" />
+      <span className="flex-1">내 문의</span>
+      {newReplies > 0 && (
+        <span className="px-2 py-0.5 rounded-full bg-red-500 text-[11px] font-bold text-white">새 답변 {newReplies}</span>
+      )}
+      <ChevronRight className="w-4 h-4 text-gray-400" aria-hidden="true" />
+    </Link>
+  );
+}
+
 /* ---------- 비밀번호 변경 ---------- */
 function PasswordCard({ onSaved }) {
   const [open, setOpen] = useState(false);
@@ -313,6 +344,7 @@ export default function MyPage() {
 
         <ProfileCard user={user} onSaved={setToast} />
         <UpcomingSchedules />
+        <MyInquiriesLink />
 
         {/* 내 정보 */}
         <h2 className="mx-4 mt-6 mb-3 text-[15px] font-bold text-gray-900">내 정보</h2>

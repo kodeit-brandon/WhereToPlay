@@ -29,19 +29,18 @@ function InfoRow({ icon: Icon, label, value }) {
   );
 }
 
-/** 내 가입 상태 + 모집 상태 → 버튼 문구/스타일 */
+/** 내 가입 상태 + 모집 상태 → 가입 버튼 문구/스타일. 모집이 끝났으면 null ('문의하기'만 보인다) */
 function joinButton(club, joining) {
   if (joining) return { label: '신청 중…', disabled: true, style: 'primary' };
   if (club.my_status === 'pending') return { label: '신청 완료', disabled: true, style: 'done' };
   if (club.my_status === 'approved') return { label: '가입 완료', disabled: true, style: 'done' };
   if (club.my_status === 'rejected') return { label: '가입 불가', disabled: true, style: 'done' };
-  if (club.recruit_status === 'closed') return { label: '문의하기', disabled: false, style: 'outline' };
-  return { label: '가입/문의', disabled: false, style: 'primary' };
+  if (club.recruit_status === 'closed') return null;
+  return { label: '가입 신청', disabled: false, style: 'primary' };
 }
 
 const BUTTON_STYLE = {
   primary: 'bg-brand-500 text-white hover:bg-brand-600',
-  outline: 'border border-gray-200 text-gray-700 bg-white hover:bg-gray-50',
   done: 'bg-brand-50 text-brand-600 cursor-default',
 };
 
@@ -49,7 +48,8 @@ export default function ClubCard({ club, sport, joining = false, highlight = fal
   const badge = recruitBadge(club);
   const closed = club.recruit_status === 'closed';
   const btn = joinButton(club, joining);
-  const onClick = () => (closed ? onContact(club) : onJoin(club));
+  // 회원은 문의 대신 동호회 채팅을 쓴다 (서버도 회원의 문의는 받지 않는다)
+  const canContact = club.my_status !== 'approved';
   const memberText = club.max_members
     ? `${club.member_count} / ${club.max_members}명`
     : `${club.member_count}명 · 정원 제한 없음`;
@@ -96,18 +96,31 @@ export default function ClubCard({ club, sport, joining = false, highlight = fal
         <InfoRow icon={Wallet} label="회비" value={won(club.monthly_fee)} />
       </div>
 
-      <div className="mt-3 flex items-center justify-between">
-        <span className="text-xs text-gray-400">회장 {club.owner?.nickname}</span>
-        <button
-          type="button"
-          onClick={onClick}
-          disabled={btn.disabled}
-          className={`inline-flex items-center gap-1 h-10 px-4 rounded-xl text-sm font-semibold transition-colors enabled:active:scale-95
-            ${BUTTON_STYLE[btn.style]}`}
-        >
-          {btn.style === 'done' && club.my_status !== 'rejected' && <Check className="w-4 h-4" aria-hidden="true" />}
-          {btn.label}
-        </button>
+      <div className="mt-3 flex items-center justify-between gap-2">
+        <span className="min-w-0 text-xs text-gray-400 truncate">회장 {club.owner?.nickname}</span>
+        <div className="shrink-0 flex gap-2">
+          {canContact && (
+            <button
+              type="button"
+              onClick={() => onContact(club)}
+              className="h-10 px-4 rounded-xl border border-gray-200 bg-white text-sm font-semibold text-gray-700 transition-colors hover:bg-gray-50 active:scale-95"
+            >
+              문의하기
+            </button>
+          )}
+          {btn && (
+            <button
+              type="button"
+              onClick={() => onJoin(club)}
+              disabled={btn.disabled}
+              className={`inline-flex items-center gap-1 h-10 px-4 rounded-xl text-sm font-semibold transition-colors enabled:active:scale-95
+                ${BUTTON_STYLE[btn.style]}`}
+            >
+              {btn.style === 'done' && club.my_status !== 'rejected' && <Check className="w-4 h-4" aria-hidden="true" />}
+              {btn.label}
+            </button>
+          )}
+        </div>
       </div>
     </li>
   );

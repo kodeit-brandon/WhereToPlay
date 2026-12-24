@@ -383,8 +383,9 @@ test('동호회 카드에 상태 뱃지, 회원 수, 실력, 활동 시간, 버�
   expect(screen.getByText('4 / 30명')).toBeInTheDocument();
   expect(screen.getByText('초보~중수')).toBeInTheDocument();
   expect(screen.getByText('매주 토 09:00~12:00')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: '가입/문의' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: '문의하기' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '가입 신청' })).toBeInTheDocument();
+  // 모집 중이면 문의하기 + 가입 신청, 마감이면 문의하기만
+  expect(screen.getAllByRole('button', { name: '문의하기' })).toHaveLength(2);
   // 최근 한 달 활동: 일정이 있으면 일정 수·평균 인원·참석률, 없으면 '일정 없음'만
   expect(screen.getByText('최근 한 달 일정 8번 · 평균 12명')).toBeInTheDocument();
   expect(screen.getByText('41%')).toBeInTheDocument();
@@ -471,7 +472,7 @@ test('만료된 토큰은 무시하고 로그아웃 상태로 시작한다', asy
 describe('동호회 가입 신청', () => {
   test('비로그인 상태에서 누르면 로그인 안내 후, 로그인하면 원래 화면으로 돌아온다', async () => {
     renderApp('/venues/1');
-    fireEvent.click(await screen.findByRole('button', { name: '가입/문의' }));
+    fireEvent.click(await screen.findByRole('button', { name: '가입 신청' }));
 
     expect(screen.getByRole('dialog')).toHaveTextContent('로그인이 필요한 기능입니다.');
     expect(axios.post).not.toHaveBeenCalled();
@@ -501,7 +502,7 @@ describe('동호회 가입 신청', () => {
     });
     renderApp('/venues/1');
 
-    fireEvent.click(await screen.findByRole('button', { name: '가입/문의' }));
+    fireEvent.click(await screen.findByRole('button', { name: '가입 신청' }));
 
     expect(await screen.findByRole('dialog')).toHaveTextContent(
       '가입 신청이 완료되었습니다. 회장의 승인을 기다려주세요!'
@@ -521,11 +522,11 @@ describe('동호회 가입 신청', () => {
     window.confirm.mockReturnValueOnce(false);
     renderApp('/venues/1');
 
-    fireEvent.click(await screen.findByRole('button', { name: '가입/문의' }));
+    fireEvent.click(await screen.findByRole('button', { name: '가입 신청' }));
     expect(window.confirm).toHaveBeenCalledWith('가입하시겠습니까?');
     expect(axios.post).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '가입/문의' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '가입 신청' })).toBeEnabled();
   });
 
   test('이미 신청한 동호회면 서버 안내를 보여주고 버튼을 신청 완료로 바꾼다', async () => {
@@ -535,7 +536,7 @@ describe('동호회 가입 신청', () => {
     });
     renderApp('/venues/1');
 
-    fireEvent.click(await screen.findByRole('button', { name: '가입/문의' }));
+    fireEvent.click(await screen.findByRole('button', { name: '가입 신청' }));
     expect(await screen.findByRole('dialog')).toHaveTextContent('이미 가입 신청한 동호회입니다.');
     expect(screen.getByRole('button', { name: /신청 완료/ })).toBeDisabled();
   });
@@ -550,6 +551,8 @@ describe('동호회 가입 신청', () => {
     });
     renderApp('/venues/1');
     expect(await screen.findByRole('button', { name: /가입 완료/ })).toBeDisabled();
+    // 회원은 문의 대신 동호회 채팅을 쓴다
+    expect(screen.queryByRole('button', { name: '문의하기' })).not.toBeInTheDocument();
   });
 });
 
@@ -3210,5 +3213,161 @@ describe('동호회 급구 3차: 운영진 화면과 내 일정', () => {
     const memberCard = screen.getByRole('link', { name: /토요 정기 운동/ });
     expect(memberCard).toHaveAttribute('href', '/clubs/1');
     expect(memberCard).not.toHaveTextContent('게스트');
+  });
+});
+
+describe('가입 전 문의 (문의하는 사람 화면)', () => {
+  const AUTH = { headers: { Authorization: `Bearer ${FAKE_TOKEN}` } };
+  const INQUIRY = {
+    id: 9,
+    club: { id: 1, name: '잠실 셔틀콕즈', sport: '배드민턴', venue_name: '잠실 배드민턴 체육관' },
+    last_message: { id: 21, content: '초보도 되나요?', created_at: '2026-12-23 20:00:00', from: 'inquirer' },
+    has_new_reply: false,
+    closed: false,
+    created_at: '2026-12-23 11:00:00',
+  };
+  const ASK = { id: 21, room_id: 9, type: 'text', content: '초보도 되나요?', created_at: '2026-12-23 20:00:00', from: 'inquirer', sender: { id: 7, nickname: '테스터', profile_image: null } };
+  const REPLY = { id: 22, room_id: 9, type: 'text', content: '네, 환영해요!', created_at: '2026-12-23 20:10:00', from: 'staff', sender: { id: 1, nickname: '민수', profile_image: null } };
+  let mine; // GET /api/clubs/1/inquiries/me 응답
+  let conversation; // GET /api/inquiries/9/messages 응답
+
+  const mkConversation = (messages, extra = {}) => ({
+    my_side: 'inquirer', inquiry: INQUIRY, messages, has_more: false, can_send: true, blocked_reason: null, ...extra,
+  });
+
+  beforeEach(() => {
+    mine = { inquiry: null, can_send: true, blocked_reason: null };
+    conversation = mkConversation([ASK, REPLY]);
+    localStorage.setItem('wtp.token', FAKE_TOKEN);
+    localStorage.setItem('wtp.user', JSON.stringify(ME));
+    axios.put.mockResolvedValue({ data: { has_new_reply: false } });
+    axios.get.mockImplementation((url) => {
+      if (url.endsWith('/api/auth/me')) return Promise.resolve({ data: { user: ME } });
+      if (url.endsWith('/api/clubs/1/inquiries/me')) return Promise.resolve({ data: mine });
+      if (url.includes('/api/inquiries/9/messages')) return Promise.resolve({ data: conversation });
+      if (url.endsWith('/api/venues/1/clubs')) return Promise.resolve({ data: CLUBS_RESPONSE });
+      return Promise.resolve({ data: [] });
+    });
+  });
+
+  const type = (value) => fireEvent.change(screen.getByLabelText('문의 내용 입력'), { target: { value } });
+  const submit = () => fireEvent.click(screen.getByRole('button', { name: '문의 보내기' }));
+
+  test("동호회 카드의 '문의하기'를 누르면 문의 화면이 열리고, 첫 문의를 보낸다", async () => {
+    renderApp('/venues/1');
+    fireEvent.click((await screen.findAllByRole('button', { name: '문의하기' }))[0]);
+    expect(await screen.findByRole('heading', { name: '잠실 셔틀콕즈 문의' })).toBeInTheDocument();
+    expect(await screen.findByText('가입 전에 궁금한 점을 물어보세요')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '문의 보내기' })).toBeDisabled();
+
+    conversation = mkConversation([ASK]);
+    axios.post.mockResolvedValueOnce({ data: { message: '문의를 보냈어요.', inquiry: INQUIRY, sent: ASK } });
+    type('  초보도 되나요?  ');
+    submit();
+    expect(await screen.findByText('초보도 되나요?')).toHaveClass('bg-brand-500');
+    expect(axios.post).toHaveBeenCalledWith('http://localhost:5001/api/clubs/1/inquiries', { content: '초보도 되나요?' }, AUTH);
+    await waitFor(() => expect(screen.getByLabelText('문의 내용 입력')).toHaveValue(''));
+  });
+
+  test('비로그인으로 누르면 로그인 안내 후, 로그인하면 문의 화면으로 간다', async () => {
+    localStorage.clear();
+    renderApp('/venues/1');
+    fireEvent.click((await screen.findAllByRole('button', { name: '문의하기' }))[0]);
+    expect(screen.getByRole('dialog')).toHaveTextContent('운영진에게 궁금한 점을 물어보세요');
+    fireEvent.click(screen.getByRole('button', { name: '로그인하러 가기' }));
+
+    axios.post.mockResolvedValueOnce({ data: { token: FAKE_TOKEN, user: ME } });
+    fireEvent.change(await screen.findByLabelText('이메일'), { target: { value: 'test@example.com' } });
+    fireEvent.change(screen.getByLabelText('비밀번호'), { target: { value: 'password123' } });
+    fireEvent.click(screen.getByRole('button', { name: '로그인' }));
+    expect(await screen.findByText('가입 전에 궁금한 점을 물어보세요')).toBeInTheDocument();
+  });
+
+  test('보낸 문의가 있으면 대화를 이어서 보여 주고, 새 답변을 읽음으로 표시한다', async () => {
+    mine = { inquiry: INQUIRY, can_send: true, blocked_reason: null };
+    conversation = mkConversation([ASK, REPLY], { inquiry: { ...INQUIRY, has_new_reply: true } });
+    renderApp('/clubs/1/inquiry');
+    const reply = await screen.findByText('네, 환영해요!');
+    expect(reply).toHaveClass('bg-gray-100');
+    expect(reply.closest('li')).toHaveTextContent('민수');
+    expect(screen.getByText('초보도 되나요?').closest('li')).toHaveClass('justify-end');
+    expect(axios.put).toHaveBeenCalledWith('http://localhost:5001/api/inquiries/9/read', { last_message_id: 22 }, AUTH);
+
+    const again = { ...ASK, id: 23, content: '감사합니다' };
+    conversation = mkConversation([ASK, REPLY, again]);
+    axios.post.mockResolvedValueOnce({ data: { sent: again } });
+    type('감사합니다');
+    submit();
+    expect(await screen.findByText('감사합니다')).toBeInTheDocument();
+    expect(axios.post).toHaveBeenCalledWith('http://localhost:5001/api/inquiries/9/messages', { content: '감사합니다' }, AUTH);
+  });
+
+  test('화면을 보고 있는 동안 새 답변을 다시 확인한다', async () => {
+    mine = { inquiry: INQUIRY, can_send: true, blocked_reason: null };
+    conversation = mkConversation([ASK]);
+    renderApp('/clubs/1/inquiry');
+    await screen.findByText('초보도 되나요?');
+    expect(screen.queryByText('네, 환영해요!')).not.toBeInTheDocument();
+    conversation = mkConversation([ASK, REPLY]);
+    fireEvent(document, new Event('visibilitychange')); // 다른 탭에 갔다가 돌아온 순간
+    expect(await screen.findByText('네, 환영해요!')).toBeInTheDocument();
+    expect(screen.getAllByText('초보도 되나요?')).toHaveLength(1);
+  });
+
+  test('보낼 수 없으면 이유를 보여 주고 입력창을 숨긴다 (회원이 됐으면 채팅으로 안내)', async () => {
+    mine = { inquiry: INQUIRY, can_send: false, blocked_reason: '동호회 회원은 문의 대신 동호회 채팅을 이용해 주세요.' };
+    conversation = mkConversation([ASK, REPLY], { inquiry: { ...INQUIRY, closed: true }, can_send: false, blocked_reason: mine.blocked_reason });
+    renderApp('/clubs/1/inquiry');
+    expect(await screen.findByText(/문의 대신 동호회 채팅/)).toBeInTheDocument();
+    expect(screen.queryByLabelText('문의 내용 입력')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '동호회 채팅으로 가기 ›' })).toHaveAttribute('href', '/clubs/1/chat');
+  });
+
+  test('전송에 실패하면 쓰던 글을 남기고 안내하며, 409면 이유를 보여 준다', async () => {
+    renderApp('/clubs/1/inquiry');
+    await screen.findByText('가입 전에 궁금한 점을 물어보세요');
+    axios.post.mockRejectedValueOnce({ response: { status: 500, data: {} } });
+    type('초보도 되나요?');
+    submit();
+    expect(await screen.findByRole('alert')).toHaveTextContent('문의를 보내지 못했어요.');
+    expect(screen.getByLabelText('문의 내용 입력')).toHaveValue('초보도 되나요?');
+
+    axios.post.mockRejectedValueOnce({ response: { status: 409, data: { error: '새 문의는 하루에 동호회 10곳까지 보낼 수 있어요.' } } });
+    submit();
+    expect(await screen.findByText(/하루에 동호회 10곳까지/)).toBeInTheDocument();
+  });
+
+  test('없는 동호회면 안내를 보여 준다', async () => {
+    axios.get.mockImplementation((url) => {
+      if (url.endsWith('/api/auth/me')) return Promise.resolve({ data: { user: ME } });
+      return Promise.reject({ response: { status: 404, data: { error: '동호회를 찾을 수 없습니다.' } } });
+    });
+    renderApp('/clubs/1/inquiry');
+    expect(await screen.findByText('동호회를 찾을 수 없습니다.')).toBeInTheDocument();
+    expect(screen.queryByLabelText('문의 내용 입력')).not.toBeInTheDocument();
+  });
+
+  test("마이페이지 '내 문의'에 새 답변 수가 보이고, 목록에서 대화로 들어간다", async () => {
+    const answered = { ...INQUIRY, has_new_reply: true, last_message: { id: 22, content: '네, 환영해요!', created_at: '2020-12-23 20:10:00', from: 'staff' } };
+    const waiting = { ...INQUIRY, id: 10, club: { ...INQUIRY.club, id: 4, name: '반포 3on3' }, last_message: { ...INQUIRY.last_message, content: '주차 되나요?' } };
+    mine = { inquiry: INQUIRY, can_send: true, blocked_reason: null };
+    const base = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url) => {
+      if (url.endsWith('/api/me/inquiries')) return Promise.resolve({ data: { new_reply_count: 1, inquiries: [answered, waiting] } });
+      return base(url);
+    });
+    renderApp('/my');
+    expect(await screen.findByText('새 답변 1')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('link', { name: /내 문의/ }));
+
+    const list = await screen.findByRole('list', { name: '내 문의' });
+    const rows = within(list).getAllByRole('link');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent('새 답변');
+    expect(rows[0]).toHaveTextContent('2020. 12. 23.');
+    expect(rows[1]).toHaveTextContent('나: 주차 되나요?');
+    expect(rows[1]).not.toHaveTextContent('새 답변');
+    fireEvent.click(rows[0]);
+    expect(await screen.findByText('초보도 되나요?')).toBeInTheDocument();
   });
 });

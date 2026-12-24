@@ -1,38 +1,18 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Lock, MessagesSquare, X } from 'lucide-react';
+import { Lock, MessagesSquare } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
-import Avatar from '../components/Avatar';
+import { DayDivider, MyBubble, OtherBubble, SystemMessage } from '../components/ChatBubbles';
 import { fetchChatMessages } from '../api/chat';
 import { errorMessage } from '../api/auth';
 import { createChatSocket } from '../realtime/chatSocket';
 import { getToken } from '../auth/tokenStorage';
 import { useAuth } from '../auth/AuthContext';
-import { parseLocal, weekday, pad2 } from '../utils/datetime';
+import { pad2 } from '../utils/datetime';
+import { buildTimeline, isNearBottom, mergeMany } from '../utils/chatTimeline';
 
 const MAX_LENGTH = 1000;
 const SEND_TIMEOUT_MS = 8000;
-
-/* ---------- 시간/그룹 유틸 ---------- */
-const dayKey = (v) => (v || '').slice(0, 10); // 'YYYY-MM-DD'
-const minuteKey = (v) => (v || '').slice(0, 16); // 'YYYY-MM-DD HH:MM'
-
-function formatClock(value) {
-  const d = parseLocal(value);
-  if (!d) return '';
-  const h = d.getHours();
-  return `${h < 12 ? '오전' : '오후'} ${h % 12 || 12}:${pad2(d.getMinutes())}`;
-}
-
-function formatDay(value) {
-  const d = parseLocal(value);
-  return d ? `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 ${weekday(d)}요일` : '';
-}
-
-/** 스크롤이 거의 맨 아래인지 (새 메시지가 오면 따라 내려갈지 판단) */
-function isNearBottom(el) {
-  return !el || el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-}
 
 function nowLocalString() {
   const d = new Date();
@@ -51,72 +31,6 @@ function mergeMessage(list, incoming) {
   }
   if (list.some((m) => m.id === incoming.id)) return list;
   return [...list, incoming];
-}
-
-/** 여러 서버 메시지를 id 기준으로 합치고 정렬 (임시 메시지는 맨 뒤 유지) */
-function mergeMany(list, incoming) {
-  const byId = new Map(list.filter((m) => m.id).map((m) => [m.id, m]));
-  incoming.forEach((m) => byId.set(m.id, m));
-  const pending = list.filter((m) => !m.id);
-  return [...[...byId.values()].sort((a, b) => a.id - b.id), ...pending];
-}
-
-/* ---------- 말풍선 ---------- */
-function SystemMessage({ message }) {
-  return (
-    <li className="flex justify-center py-1">
-      <span className="px-3 py-1 rounded-full bg-gray-100 text-[12px] text-gray-500">{message.content}</span>
-    </li>
-  );
-}
-
-function MyBubble({ message, showTime, onRetry, onDiscard }) {
-  return (
-    <li className={`flex justify-end items-end gap-1.5 ${showTime ? 'mb-2' : 'mb-0.5'}`}>
-      <div className="flex flex-col items-end text-[11px] text-gray-400 shrink-0">
-        {message.failed ? (
-          <span className="flex gap-1">
-            <button type="button" onClick={() => onRetry(message)} className="text-red-500 font-bold">
-              다시 보내기
-            </button>
-            <button type="button" onClick={() => onDiscard(message)} aria-label="보내지 못한 메시지 삭제" className="hover:text-gray-600">
-              <X className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          </span>
-        ) : message.pending ? (
-          <span>보내는 중…</span>
-        ) : (
-          showTime && <span>{formatClock(message.created_at)}</span>
-        )}
-      </div>
-      <p
-        className={`max-w-[70%] px-3.5 py-2 rounded-2xl rounded-br-md text-[15px] leading-snug whitespace-pre-wrap break-words
-          ${message.failed ? 'bg-red-50 text-red-700 border border-red-200' : 'bg-brand-500 text-white'}
-          ${message.pending ? 'opacity-70' : ''}`}
-      >
-        {message.content}
-      </p>
-    </li>
-  );
-}
-
-function OtherBubble({ message, showProfile, showTime }) {
-  return (
-    <li className={`flex items-start gap-2 ${showTime ? 'mb-2' : 'mb-0.5'}`}>
-      <div className="w-9 shrink-0">
-        {showProfile && <Avatar src={message.sender.profile_image} name={message.sender.nickname} size="w-9 h-9 text-sm" />}
-      </div>
-      <div className="min-w-0 max-w-[75%]">
-        {showProfile && <p className="mb-1 text-xs font-bold text-gray-600">{message.sender.nickname}</p>}
-        <div className="flex items-end gap-1.5">
-          <p className="px-3.5 py-2 rounded-2xl rounded-tl-md bg-gray-100 text-gray-900 text-[15px] leading-snug whitespace-pre-wrap break-words">
-            {message.content}
-          </p>
-          {showTime && <span className="shrink-0 text-[11px] text-gray-400">{formatClock(message.created_at)}</span>}
-        </div>
-      </div>
-    </li>
-  );
 }
 
 /* ---------- 화면 ---------- */
@@ -302,27 +216,7 @@ export default function ClubChat() {
   };
 
   // 날짜 구분선, 프로필/시간 표시 여부 계산
-  const items = useMemo(() => {
-    if (!messages) return [];
-    const out = [];
-    messages.forEach((m, i) => {
-      const prev = messages[i - 1];
-      const next = messages[i + 1];
-      if (!prev || dayKey(prev.created_at) !== dayKey(m.created_at)) {
-        out.push({ kind: 'day', key: `day-${dayKey(m.created_at)}-${i}`, label: formatDay(m.created_at) });
-      }
-      const sameGroup = (a, b) =>
-        a && b && a.type !== 'system' && b.type !== 'system' && a.sender.id === b.sender.id && minuteKey(a.created_at) === minuteKey(b.created_at);
-      out.push({
-        kind: m.type === 'system' ? 'system' : m.sender.id === myId ? 'mine' : 'other',
-        key: m.id ? `m-${m.id}` : `c-${m.client_id}`,
-        message: m,
-        showProfile: !sameGroup(prev, m),
-        showTime: !sameGroup(m, next),
-      });
-    });
-    return out;
-  }, [messages, myId]);
+  const items = useMemo(() => buildTimeline(messages, (m) => m.sender.id === myId), [messages, myId]);
 
   const canSend = status === 'online' && text.trim().length > 0 && text.length <= MAX_LENGTH;
 
@@ -385,11 +279,7 @@ export default function ClubChat() {
               <ul aria-label="채팅 메시지">
                 {items.map((it) =>
                   it.kind === 'day' ? (
-                    <li key={it.key} className="flex items-center gap-3 my-4 text-[11px] text-gray-400">
-                      <span className="flex-1 h-px bg-gray-100" />
-                      {it.label}
-                      <span className="flex-1 h-px bg-gray-100" />
-                    </li>
+                    <DayDivider key={it.key} label={it.label} />
                   ) : it.kind === 'system' ? (
                     <SystemMessage key={it.key} message={it.message} />
                   ) : it.kind === 'mine' ? (

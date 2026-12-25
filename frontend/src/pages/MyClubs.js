@@ -14,6 +14,14 @@ import { SportIconTile } from '../components/SportIcon';
 function ClubRow({ club }) {
   // 승인된 동호회는 일정 화면(상세), 승인 대기 중이면 동호회가 있는 장소 화면으로
   const to = club.my_status === 'approved' ? `/clubs/${club.id}` : `/venues/${club.venue.id}`;
+  // 운영진이 처리할 일: 가입 대기 + 답변이 필요한 문의 (회원 관리 권한이 있을 때만 서버가 준다)
+  const pending = club.pending_count || 0;
+  const inquiries = club.inquiry_count || 0;
+  const manageLabel = [
+    `${club.name} 회원 관리`,
+    pending > 0 && `가입 대기 ${pending}명`,
+    inquiries > 0 && `답변할 문의 ${inquiries}개`,
+  ].filter(Boolean).join(', ');
   return (
     <li className="flex items-center bg-white rounded-2xl shadow-card overflow-hidden">
       <Link to={to} className="flex-1 min-w-0 flex items-center gap-3 p-4 active:bg-gray-50 transition">
@@ -39,19 +47,19 @@ function ClubRow({ club }) {
         {!club.can_manage && <ChevronRightIcon className="w-4 h-4 text-gray-400 shrink-0" />}
       </Link>
 
-      {/* 회장·운영진: 관리 바로가기 (회원 관리 권한이 있으면 가입 대기 인원 표시) */}
+      {/* 회장·운영진: 관리 바로가기 (회원 관리 권한이 있으면 가입 대기 + 답변할 문의 수 표시) */}
       {club.can_manage && (
         <Link
           to={`/clubs/${club.id}/manage`}
-          aria-label={`${club.name} 회원 관리${club.pending_count ? `, 가입 대기 ${club.pending_count}명` : ''}`}
+          aria-label={manageLabel}
           className="relative self-stretch shrink-0 w-[72px] flex flex-col items-center justify-center gap-1
                      border-l border-gray-100 text-brand-500 text-xs font-semibold hover:bg-brand-50 active:bg-brand-50"
         >
           <Settings className="w-5 h-5" aria-hidden="true" />
           관리
-          {club.pending_count > 0 && (
+          {pending + inquiries > 0 && (
             <span className="absolute top-3 right-3 min-w-[20px] h-5 px-1 rounded-full bg-red-500 text-white text-[11px] font-bold flex items-center justify-center">
-              {club.pending_count}
+              {pending + inquiries}
             </span>
           )}
         </Link>

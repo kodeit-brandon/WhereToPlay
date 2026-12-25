@@ -44,3 +44,12 @@ export async function fetchMyInquiries() {
     inquiries: Array.isArray(res.data?.inquiries) ? res.data.inquiries : [],
   };
 }
+
+/** 동호회가 받은 문의 (회장·회원 관리 권한). 답변이 필요한 문의 먼저 → { needs_reply_count, inquiries } */
+export async function fetchClubInquiries(clubId) {
+  const res = await axios.get(`${API_BASE}/api/clubs/${clubId}/inquiries`, auth());
+  return {
+    needs_reply_count: res.data?.needs_reply_count || 0,
+    inquiries: Array.isArray(res.data?.inquiries) ? res.data.inquiries : [],
+  };
+}

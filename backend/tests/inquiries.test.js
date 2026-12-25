@@ -213,6 +213,24 @@ describe('답변 필요·새 답변 표시', () => {
     expect(res.body.inquiries[1].last_message).toMatchObject({ content: '곧 승인할게요', from: 'staff' });
   });
 
+  test('내 동호회 목록의 inquiry_count: 받은 문의 목록과 같은 수를, 회원 관리 권한이 있는 사람에게만 준다', async () => {
+    const myClub = async (userId, clubId = 1) =>
+      (await as(request(app).get('/api/me/clubs'), userId)).body.clubs.find((c) => c.id === clubId);
+    expect((await myClub(USERS.minsu)).inquiry_count).toBe(0);
+
+    const id = await openInquiry();
+    await ask(1, '가입 신청도 했어요', USERS.jiyoung); // 가입 대기 중인 사람의 문의도 센다
+    expect((await myClub(USERS.minsu)).inquiry_count).toBe(2); // 회장
+    expect((await myClub(USERS.hyunwoo)).inquiry_count).toBe(2); // 부회장(회원 관리)
+    expect((await myClub(USERS.seoyeon)).inquiry_count).toBeUndefined(); // 총무(일정만)
+    expect((await myClub(USERS.yuna)).inquiry_count).toBeUndefined(); // 일반 회원
+    expect((await myClub(USERS.minsu, 7)).inquiry_count).toBe(0); // 다른 동호회에는 섞이지 않는다
+
+    await send(id, '네, 오세요', USERS.hyunwoo);
+    expect((await myClub(USERS.minsu)).inquiry_count).toBe(1);
+    expect((await inbox(1, USERS.minsu)).body.needs_reply_count).toBe(1);
+  });
+
   test('내 문의 목록에 새 답변이 표시되고, 읽은 곳까지만 읽음이 된다', async () => {
     const id = await openInquiry();
     const r1 = (await send(id, '답변 1', USERS.minsu)).body.sent;
@@ -273,6 +291,8 @@ describe('문의한 사람이 회원이 되거나 동호회가 없어질 때', (
     expect((await send(id, '답변', USERS.minsu)).status).toBe(409);
     const list = (await inbox(1, USERS.minsu)).body;
     expect(list.needs_reply_count).toBe(0);
+    const { clubs } = (await as(request(app).get('/api/me/clubs'), USERS.minsu)).body;
+    expect(clubs.find((c) => c.id === 1).inquiry_count).toBe(0);
     expect(list.inquiries[0]).toMatchObject({ closed: true, needs_reply: false, member_status: 'approved' });
 
     expect((await as(request(app).delete('/api/clubs/1/leave'), USERS.donghyun)).status).toBe(200);

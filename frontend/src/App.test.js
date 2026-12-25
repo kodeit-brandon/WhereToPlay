@@ -3264,7 +3264,8 @@ describe('가입 전 문의 (문의하는 사람 화면)', () => {
     axios.post.mockResolvedValueOnce({ data: { message: '문의를 보냈어요.', inquiry: INQUIRY, sent: ASK } });
     type('  초보도 되나요?  ');
     submit();
-    expect(await screen.findByText('초보도 되나요?')).toHaveClass('bg-brand-500');
+    // 입력창에도 같은 글이 잠깐 남아 있어서 대화 목록 안에서 찾는다
+    expect(await within(screen.getByRole('list', { name: '문의 대화' })).findByText('초보도 되나요?')).toHaveClass('bg-brand-500');
     expect(axios.post).toHaveBeenCalledWith('http://localhost:5001/api/clubs/1/inquiries', { content: '초보도 되나요?' }, AUTH);
     await waitFor(() => expect(screen.getByLabelText('문의 내용 입력')).toHaveValue(''));
   });
@@ -3298,7 +3299,7 @@ describe('가입 전 문의 (문의하는 사람 화면)', () => {
     axios.post.mockResolvedValueOnce({ data: { sent: again } });
     type('감사합니다');
     submit();
-    expect(await screen.findByText('감사합니다')).toBeInTheDocument();
+    expect(await within(screen.getByRole('list', { name: '문의 대화' })).findByText('감사합니다')).toBeInTheDocument();
     expect(axios.post).toHaveBeenCalledWith('http://localhost:5001/api/inquiries/9/messages', { content: '감사합니다' }, AUTH);
   });
 
@@ -3369,5 +3370,146 @@ describe('가입 전 문의 (문의하는 사람 화면)', () => {
     expect(rows[1]).not.toHaveTextContent('새 답변');
     fireEvent.click(rows[0]);
     expect(await screen.findByText('초보도 되나요?')).toBeInTheDocument();
+  });
+});
+
+describe('가입 전 문의 (운영진 화면)', () => {
+  const AUTH = { headers: { Authorization: `Bearer ${FAKE_TOKEN}` } };
+  const WAITING = {
+    id: 9,
+    inquirer: { id: 21, nickname: '동현', profile_image: null },
+    member_status: null,
+    last_message: { id: 31, content: '초보도 되나요?', created_at: '2026-12-23 20:00:00', from: 'inquirer' },
+    needs_reply: true,
+    closed: false,
+    created_at: '2026-12-23 11:00:00',
+  };
+  const APPLICANT = { ...WAITING, id: 10, inquirer: { id: 22, nickname: '지영', profile_image: null }, member_status: 'pending', needs_reply: false,
+    last_message: { id: 28, content: '곧 승인할게요', created_at: '2026-12-22 20:00:00', from: 'staff' } };
+  const JOINED = { ...APPLICANT, id: 11, inquirer: { id: 23, nickname: '하늘', profile_image: null }, member_status: 'approved', closed: true };
+  const msg = (id, from, sender, content) => ({ id, room_id: 9, type: 'text', content, created_at: `2026-12-23 20:${id}:00`, from, sender: { profile_image: null, ...sender } });
+  const ASK = msg(31, 'inquirer', { id: 21, nickname: '동현' }, '초보도 되나요?');
+  const OTHER_STAFF = msg(32, 'staff', { id: 3, nickname: '현우' }, '네, 환영해요!');
+  const MINE = msg(33, 'staff', { id: ME.id, nickname: ME.nickname }, '토요일에 구경 오세요');
+  const MEMBERS = {
+    club: { id: 1, name: '잠실 셔틀콕즈', venue_id: 1, venue_name: '잠실 배드민턴 체육관', sport: '배드민턴', max_members: 30, member_count: 0 },
+    my_role: 'member', my_role_label: '부회장', my_custom_role: { id: 11, name: '부회장' }, is_president: false,
+    permissions: { manage_schedules: true, manage_members: true, manage_club: false }, can_access_manage: true, pending: [], members: [],
+  };
+  let inbox; // GET /api/clubs/1/inquiries 응답
+  let members; // GET /api/clubs/1/members 응답
+  let conversation; // GET /api/inquiries/9/messages 응답
+
+  const mkConversation = (messages, extra = {}) => ({
+    my_side: 'staff', inquiry: { ...WAITING, club: { id: 1, name: '잠실 셔틀콕즈' } }, messages, has_more: false, can_send: true, blocked_reason: null, ...extra,
+  });
+
+  beforeEach(() => {
+    inbox = { needs_reply_count: 1, inquiries: [WAITING, APPLICANT, JOINED] };
+    members = MEMBERS;
+    conversation = mkConversation([ASK]);
+    localStorage.setItem('wtp.token', FAKE_TOKEN);
+    localStorage.setItem('wtp.user', JSON.stringify(ME));
+    axios.get.mockImplementation((url) => {
+      if (url.endsWith('/api/auth/me')) return Promise.resolve({ data: { user: ME } });
+      if (url.endsWith('/api/clubs/1/members')) return Promise.resolve({ data: members });
+      if (url.endsWith('/api/clubs/1/inquiries')) return Promise.resolve({ data: inbox });
+      if (url.endsWith('/api/clubs/1/inquiries/me')) return Promise.resolve({ data: { inquiry: null, can_send: true, blocked_reason: null } });
+      if (url.includes('/api/inquiries/9/messages')) return Promise.resolve({ data: conversation });
+      return Promise.resolve({ data: [] });
+    });
+  });
+
+  test("동호회 관리의 '받은 문의'에 답변 필요 수가 보이고, 목록에서 답변 화면으로 들어간다", async () => {
+    renderApp('/clubs/1/manage');
+    expect(await screen.findByText('답변 필요 1')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('link', { name: /받은 문의/ }));
+
+    const rows = within(await screen.findByRole('list', { name: '받은 문의' })).getAllByRole('link');
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toHaveTextContent('동현');
+    expect(rows[0]).toHaveTextContent('답변 필요');
+    expect(rows[1]).toHaveTextContent('가입 대기');
+    expect(rows[1]).toHaveTextContent('운영진: 곧 승인할게요');
+    expect(rows[1]).not.toHaveTextContent('답변 필요');
+    expect(rows[2]).toHaveTextContent('회원이 됨');
+
+    fireEvent.click(rows[0]);
+    expect(await screen.findByRole('heading', { name: '동현님의 문의' })).toBeInTheDocument();
+    expect(await screen.findByText('초보도 되나요?')).toHaveClass('bg-gray-100');
+  });
+
+  test("회원 관리 권한이 없는 운영진에게는 '받은 문의'가 없다", async () => {
+    members = { ...MEMBERS, permissions: { manage_schedules: true, manage_members: false, manage_club: false } };
+    renderApp('/clubs/1/manage');
+    expect(await screen.findByText('기존 회원 목록')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /받은 문의/ })).not.toBeInTheDocument();
+    expect(axios.get).not.toHaveBeenCalledWith('http://localhost:5001/api/clubs/1/inquiries', expect.anything());
+  });
+
+  test('답변을 보낸다. 운영진 쪽 글은 오른쪽이고, 다른 운영진의 답변에는 이름이 붙는다', async () => {
+    conversation = mkConversation([ASK, OTHER_STAFF]);
+    renderApp('/inquiries/9');
+    const list = await screen.findByRole('list', { name: '문의 대화' });
+    expect(await within(list).findByText('네, 환영해요!')).toHaveClass('bg-brand-500');
+    expect(within(list).getByText('현우')).toBeInTheDocument();
+    expect(screen.queryByText(/가입 신청도 하고/)).not.toBeInTheDocument();
+
+    conversation = mkConversation([ASK, OTHER_STAFF, MINE]);
+    axios.post.mockResolvedValueOnce({ data: { sent: MINE } });
+    fireEvent.change(screen.getByLabelText('답변 입력'), { target: { value: '토요일에 구경 오세요' } });
+    fireEvent.click(screen.getByRole('button', { name: '답변 보내기' }));
+    expect(await within(list).findByText('토요일에 구경 오세요')).toHaveClass('bg-brand-500');
+    expect(axios.post).toHaveBeenCalledWith('http://localhost:5001/api/inquiries/9/messages', { content: '토요일에 구경 오세요' }, AUTH);
+    expect(within(list).queryByText(ME.nickname)).not.toBeInTheDocument();
+    // 읽음 표시는 문의한 사람만 한다
+    expect(axios.put).not.toHaveBeenCalled();
+  });
+
+  test('가입 대기 중인 사람이면 가입 신청으로 가는 안내, 회원이 됐으면 입력창 대신 채팅 안내', async () => {
+    conversation = mkConversation([ASK], { inquiry: { ...APPLICANT, id: 9, club: { id: 1, name: '잠실 셔틀콕즈' } } });
+    renderApp('/inquiries/9');
+    expect(await screen.findByRole('link', { name: '가입 신청 보기 ›' })).toHaveAttribute('href', '/clubs/1/manage');
+    expect(screen.getByLabelText('답변 입력')).toBeInTheDocument();
+    cleanup();
+
+    conversation = mkConversation([ASK], {
+      inquiry: { ...JOINED, id: 9, club: { id: 1, name: '잠실 셔틀콕즈' } }, can_send: false, blocked_reason: '문의한 분이 동호회 회원이 되어 문의가 끝났어요.',
+    });
+    renderApp('/inquiries/9');
+    expect(await screen.findByText(/문의가 끝났어요/)).toBeInTheDocument();
+    expect(screen.queryByLabelText('답변 입력')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '동호회 채팅으로 가기 ›' })).toHaveAttribute('href', '/clubs/1/chat');
+  });
+
+  test('내가 보낸 문의를 답변 화면 주소로 열면 내 문의 화면으로 간다', async () => {
+    conversation = mkConversation([ASK], { my_side: 'inquirer' });
+    renderApp('/inquiries/9');
+    expect(await screen.findByLabelText('문의 내용 입력')).toBeInTheDocument();
+    expect(screen.queryByLabelText('답변 입력')).not.toBeInTheDocument();
+  });
+
+  test('받은 문의가 없거나 권한이 없으면 안내를 보여 준다', async () => {
+    inbox = { needs_reply_count: 0, inquiries: [] };
+    renderApp('/clubs/1/inquiries');
+    expect(await screen.findByText('아직 받은 문의가 없어요.')).toBeInTheDocument();
+    cleanup();
+
+    axios.get.mockImplementation((url) => {
+      if (url.endsWith('/api/auth/me')) return Promise.resolve({ data: { user: ME } });
+      return Promise.reject({ response: { status: 403, data: { error: '회장 또는 회원 관리 권한이 있는 운영진만 이용할 수 있습니다.' } } });
+    });
+    renderApp('/clubs/1/inquiries');
+    expect(await screen.findByText(/회원 관리 권한이 있는 운영진만/)).toBeInTheDocument();
+  });
+
+  test('내 모임의 관리 버튼 숫자는 가입 대기와 답변할 문의를 더한 수다', async () => {
+    const club = { id: 1, name: '잠실 셔틀콕즈', venue: { id: 1, name: '잠실 배드민턴 체육관', sport: '배드민턴', status: 'approved' }, member_count: 4, max_members: 30,
+      my_role: 'admin', my_role_label: '회장', my_custom_role: null, my_status: 'approved', can_manage: true, pending_count: 2, inquiry_count: 1 };
+    const base = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url) => (url.endsWith('/api/me/clubs') ? Promise.resolve({ data: { clubs: [club] } }) : base(url)));
+    renderApp('/my-clubs');
+    const link = await screen.findByRole('link', { name: '잠실 셔틀콕즈 회원 관리, 가입 대기 2명, 답변할 문의 1개' });
+    expect(link).toHaveTextContent('3');
   });
 });

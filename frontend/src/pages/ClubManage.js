@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ChevronDown, Lock, Pencil } from 'lucide-react';
+import { ChevronDown, ChevronRight, Lock, MessagesSquare, Pencil } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
 import Avatar from '../components/Avatar';
@@ -15,6 +15,7 @@ import {
   updateClub,
   updateMemberStatus,
 } from '../api/clubs';
+import { fetchClubInquiries } from '../api/inquiries';
 import { errorMessage } from '../api/auth';
 import { useAuth } from '../auth/AuthContext';
 import { PRESIDENT_ROLE, roleBadgeClass } from '../utils/clubRoles';
@@ -198,6 +199,36 @@ function ClubInfoForm({ club, onSaved }) {
         </form>
       )}
     </section>
+  );
+}
+
+/** 받은 문의(가입 전 문의)로 가는 줄 + 답변이 필요한 수 */
+function InquiriesLink({ clubId }) {
+  const [needsReply, setNeedsReply] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    // 수를 못 받아도 목록으로 가는 길은 남긴다
+    fetchClubInquiries(clubId)
+      .then((res) => !cancelled && setNeedsReply(res.needs_reply_count))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [clubId]);
+
+  return (
+    <Link
+      to={`/clubs/${clubId}/inquiries`}
+      className="mx-4 mt-3 flex items-center gap-2 px-4 py-3.5 bg-white rounded-2xl shadow-card text-sm font-bold text-gray-700 hover:bg-gray-50 transition-colors"
+    >
+      <MessagesSquare className="w-4 h-4 text-gray-400" aria-hidden="true" />
+      <span className="flex-1">받은 문의</span>
+      {needsReply > 0 && (
+        <span className="px-2 py-0.5 rounded-full bg-red-500 text-[11px] font-bold text-white">답변 필요 {needsReply}</span>
+      )}
+      <ChevronRight className="w-4 h-4 text-gray-400" aria-hidden="true" />
+    </Link>
   );
 }
 
@@ -403,6 +434,9 @@ export default function ClubManage() {
 
             {/* 동호회 이름 / 소개 수정 (회장 또는 정보 관리 권한) */}
             {data.permissions.manage_club && <ClubInfoForm key={club.id} club={club} onSaved={onClubSaved} />}
+
+            {/* 받은 문의 (회장 또는 회원 관리 권한) */}
+            {data.permissions.manage_members && <InquiriesLink clubId={club.id} />}
 
             {/* 신규 가입 대기 (회장 또는 회원 관리 권한) */}
             {data.permissions.manage_members && (

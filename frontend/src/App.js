@@ -13,6 +13,8 @@ import ClubDetail from './pages/ClubDetail';
 import ScheduleForm from './pages/ScheduleForm';
 import ClubChat from './pages/ClubChat';
 import ClubInquiry from './pages/ClubInquiry';
+import ClubInquiries from './pages/ClubInquiries';
+import InquiryReply from './pages/InquiryReply';
 import MyInquiries from './pages/MyInquiries';
 import ClubCreate from './pages/ClubCreate';
 import GuestApply from './pages/GuestApply';
@@ -104,6 +106,22 @@ export function AppRoutes() {
         element={
           <RequireAuth>
             <ClubInquiry />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/clubs/:clubId/inquiries"
+        element={
+          <RequireAuth>
+            <ClubInquiries />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/inquiries/:inquiryId"
+        element={
+          <RequireAuth>
+            <InquiryReply />
           </RequireAuth>
         }
       />

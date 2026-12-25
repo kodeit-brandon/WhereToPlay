@@ -17,6 +17,7 @@ const { createVenueHelpers, MAX_PENDING_REPORTS } = require('./lib/venues');
 const createSchedulesRouter = require('./routes/schedules');
 const createScheduleGuestsRouter = require('./routes/scheduleGuests');
 const createInquiriesRouter = require('./routes/inquiries');
+const { NEEDS_REPLY_COUNT_SQL } = createInquiriesRouter;
 const { pendingMigrations } = require('./lib/migrate');
 const { createRepeatFiller, startRepeatScheduler } = require('./lib/repeatFill');
 const {
@@ -288,7 +289,7 @@ app.put('/api/clubs/:clubId/members/:userId', authMiddleware, async (req, res) =
  * GET /api/me/clubs  (인증 필요)
  * 내가 가입했거나(승인), 신청 중이거나(대기), 운영 중인 동호회 목록
  * 200 → { clubs: [{ id, name, venue, my_role, my_role_label, my_custom_role, my_status,
- *                    can_manage, permissions, pending_count, ... }] }
+ *                    can_manage, permissions, pending_count, inquiry_count, ... }] }
  *  - can_manage: 관리 화면 진입 가능 (회장 또는 권한이 하나라도 있는 직책)
  */
 app.get('/api/me/clubs', authMiddleware, async (req, res) => {
@@ -302,7 +303,8 @@ app.get('/api/me/clubs', authMiddleware, async (req, res) => {
             COALESCE(r.can_manage_members, 0) AS p_members,
             COALESCE(r.can_manage_club, 0) AS p_club,
             (SELECT COUNT(*) FROM club_members a WHERE a.club_id = c.id AND a.status = 'approved') AS member_count,
-            (SELECT COUNT(*) FROM club_members p WHERE p.club_id = c.id AND p.status = 'pending') AS pending_count
+            (SELECT COUNT(*) FROM club_members p WHERE p.club_id = c.id AND p.status = 'pending') AS pending_count,
+            ${NEEDS_REPLY_COUNT_SQL} AS inquiry_count
      FROM club_members m
      JOIN clubs c ON c.id = m.club_id
      JOIN venues v ON v.id = c.venue_id
@@ -341,6 +343,8 @@ app.get('/api/me/clubs', authMiddleware, async (req, res) => {
       permissions: perms,
       // 대기 인원은 회원 관리 권한이 있는 사람에게만 알려준다
       pending_count: perms.manage_members ? c.pending_count : undefined,
+      // 답변이 필요한 가입 전 문의 수도 문의를 볼 수 있는 사람에게만
+      inquiry_count: perms.manage_members ? c.inquiry_count : undefined,
     };
   });
   return res.json({ clubs });

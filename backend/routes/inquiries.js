@@ -54,6 +54,18 @@ const INQUIRY_SELECT = `
                  WHERE m.room_id = r.id ORDER BY m.id DESC LIMIT 1) lm ON TRUE
   WHERE r.type = 'inquiry'`;
 
+/**
+ * 동호회(바깥 쿼리의 c)마다 답변이 필요한 문의 수. staffInquiryDto 의 needs_reply 와 같은 기준이다:
+ * 마지막 메시지가 문의한 사람의 것이고, 그 사람이 지금 회원이 아닌 방. (GET /api/me/clubs 가 쓴다)
+ */
+const NEEDS_REPLY_COUNT_SQL = `
+  (SELECT COUNT(*) FROM chat_rooms q
+     JOIN LATERAL (SELECT x.sender_id FROM messages x WHERE x.room_id = q.id ORDER BY x.id DESC LIMIT 1) lx ON TRUE
+    WHERE q.type = 'inquiry' AND q.club_id = c.id
+      AND lx.sender_id = q.inquirer_id AND q.inquirer_id <> c.owner_id
+      AND NOT EXISTS (SELECT 1 FROM club_members qm
+                       WHERE qm.club_id = c.id AND qm.user_id = q.inquirer_id AND qm.status = 'approved'))`;
+
 /** 누가 보냈는지: 문의한 사람이면 'inquirer', 아니면 'staff' (운영진에서 내려온 사람의 답변도 'staff') */
 const sideOf = (senderId, inquirerId) => (senderId === inquirerId ? 'inquirer' : 'staff');
 
@@ -326,5 +338,6 @@ function createInquiriesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth })
 }
 
 module.exports = createInquiriesRouter;
+module.exports.NEEDS_REPLY_COUNT_SQL = NEEDS_REPLY_COUNT_SQL;
 module.exports.MAX_UNANSWERED = MAX_UNANSWERED;
 module.exports.MAX_NEW_PER_DAY = MAX_NEW_PER_DAY;

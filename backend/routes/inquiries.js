@@ -215,15 +215,22 @@ function createInquiriesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth })
 
   /**
    * GET /api/clubs/:clubId/inquiries/me  (로그인)
-   * 동호회 카드의 '문의하기' 버튼용. 보낸 문의가 없으면 inquiry 는 null.
-   * 200 → { inquiry | null, can_send, blocked_reason: 문구 | null }
+   * 문의 화면을 열 때 쓴다. 보낸 문의가 없으면 inquiry 는 null 이라, 화면이 쓸 동호회 이름과 회원인지도 함께 준다.
+   * 200 → { club: { id, name }, is_member, inquiry | null, can_send, blocked_reason: 문구 | null }
    */
   router.get('/clubs/:clubId/inquiries/me', authMiddleware, async (req, res) => {
     const loaded = await loadClubForInquiry(req.params.clubId, req.user.id);
     if (loaded.error) return res.status(loaded.status).json({ error: loaded.error });
-    const room = await findMine(loaded.club.id, req.user.id);
-    const reason = await inquirerBlockedReason({ isMember: loaded.isMember, room, userId: req.user.id });
-    return res.json({ inquiry: room ? myInquiryDto(room) : null, can_send: reason === null, blocked_reason: reason });
+    const { club, isMember } = loaded;
+    const room = await findMine(club.id, req.user.id);
+    const reason = await inquirerBlockedReason({ isMember, room, userId: req.user.id });
+    return res.json({
+      club: { id: club.id, name: club.name },
+      is_member: isMember,
+      inquiry: room ? myInquiryDto(room) : null,
+      can_send: reason === null,
+      blocked_reason: reason,
+    });
   });
 
   /**

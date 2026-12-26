@@ -224,7 +224,7 @@ describe('답변 필요·새 답변 표시', () => {
     expect((await myClub(USERS.hyunwoo)).inquiry_count).toBe(2); // 부회장(회원 관리)
     expect((await myClub(USERS.seoyeon)).inquiry_count).toBeUndefined(); // 총무(일정만)
     expect((await myClub(USERS.yuna)).inquiry_count).toBeUndefined(); // 일반 회원
-    expect((await myClub(USERS.minsu, 7)).inquiry_count).toBe(0); // 다른 동호회에는 섞이지 않는다
+    expect((await myClub(USERS.hyunwoo, 3)).inquiry_count).toBe(0); // 다른 동호회(현우가 회장)에는 섞이지 않는다
 
     await send(id, '네, 오세요', USERS.hyunwoo);
     expect((await myClub(USERS.minsu)).inquiry_count).toBe(1);
@@ -257,8 +257,11 @@ describe('답변 필요·새 답변 표시', () => {
   });
 
   test('보낸 문의가 없으면 inquiry 는 null, 회원이면 can_send false', async () => {
-    expect((await mineAt(1, USERS.donghyun)).body).toEqual({ inquiry: null, can_send: true, blocked_reason: null });
-    expect((await mineAt(1, USERS.yuna)).body).toMatchObject({ inquiry: null, can_send: false });
+    expect((await mineAt(1, USERS.donghyun)).body).toEqual({
+      club: { id: 1, name: '잠실 셔틀콕즈' }, is_member: false, inquiry: null, can_send: true, blocked_reason: null,
+    });
+    expect((await mineAt(1, USERS.yuna)).body).toMatchObject({ is_member: true, inquiry: null, can_send: false });
+    expect((await mineAt(1, USERS.jiyoung)).body).toMatchObject({ is_member: false, can_send: true }); // 가입 대기
     expect((await mineAt(1, null)).status).toBe(401);
     expect((await mineAt(9999, USERS.donghyun)).status).toBe(404);
   });

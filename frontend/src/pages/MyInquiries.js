@@ -6,6 +6,7 @@ import PageHeader from '../components/PageHeader';
 import { SportIconTile } from '../components/SportIcon';
 import { fetchMyInquiries } from '../api/inquiries';
 import { errorMessage } from '../api/auth';
+import { useAuth } from '../auth/AuthContext';
 import { formatListTime } from '../utils/chatTimeline';
 
 function InquiryRow({ inquiry }) {
@@ -37,6 +38,7 @@ function InquiryRow({ inquiry }) {
 
 /** 내가 동호회에 보낸 가입 전 문의 목록 */
 export default function MyInquiries() {
+  const { logout } = useAuth();
   const [list, setList] = useState(null);
   const [error, setError] = useState('');
 
@@ -44,11 +46,15 @@ export default function MyInquiries() {
     let cancelled = false;
     fetchMyInquiries()
       .then((res) => !cancelled && setList(res.inquiries))
-      .catch((err) => !cancelled && setError(errorMessage(err, '문의를 불러오지 못했어요.')));
+      .catch((err) => {
+        if (cancelled) return;
+        if (err?.response?.status === 401) logout();
+        else setError(errorMessage(err, '문의를 불러오지 못했어요.'));
+      });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [logout]);
 
   return (
     <div className="min-h-screen bg-gray-200">

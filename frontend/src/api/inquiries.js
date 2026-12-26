@@ -4,7 +4,7 @@ import { getToken } from '../auth/tokenStorage';
 const API_BASE = process.env.REACT_APP_API_BASE || 'http://localhost:5001';
 const auth = () => ({ headers: { Authorization: `Bearer ${getToken()}` } });
 
-/** 이 동호회에 보낸 내 문의 (가입 전 문의) → { inquiry | null, can_send, blocked_reason } */
+/** 이 동호회에 보낸 내 문의 (가입 전 문의) → { club, is_member, inquiry | null, can_send, blocked_reason } */
 export async function fetchMyClubInquiry(clubId) {
   const res = await axios.get(`${API_BASE}/api/clubs/${clubId}/inquiries/me`, auth());
   return res.data;

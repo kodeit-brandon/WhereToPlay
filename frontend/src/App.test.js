@@ -3231,12 +3231,13 @@ describe('가입 전 문의 (문의하는 사람 화면)', () => {
   let mine; // GET /api/clubs/1/inquiries/me 응답
   let conversation; // GET /api/inquiries/9/messages 응답
 
+  const CLUB = { id: 1, name: '잠실 셔틀콕즈' };
   const mkConversation = (messages, extra = {}) => ({
     my_side: 'inquirer', inquiry: INQUIRY, messages, has_more: false, can_send: true, blocked_reason: null, ...extra,
   });
 
   beforeEach(() => {
-    mine = { inquiry: null, can_send: true, blocked_reason: null };
+    mine = { club: CLUB, is_member: false, inquiry: null, can_send: true, blocked_reason: null };
     conversation = mkConversation([ASK, REPLY]);
     localStorage.setItem('wtp.token', FAKE_TOKEN);
     localStorage.setItem('wtp.user', JSON.stringify(ME));
@@ -3282,10 +3283,72 @@ describe('가입 전 문의 (문의하는 사람 화면)', () => {
     fireEvent.change(screen.getByLabelText('비밀번호'), { target: { value: 'password123' } });
     fireEvent.click(screen.getByRole('button', { name: '로그인' }));
     expect(await screen.findByText('가입 전에 궁금한 점을 물어보세요')).toBeInTheDocument();
+    // 로그인을 거치면 화면이 넘겨준 이름이 없으므로 서버가 준 이름을 쓴다
+    expect(screen.getByRole('heading', { name: '잠실 셔틀콕즈 문의' })).toBeInTheDocument();
+  });
+
+  test('회원이 문의한 적 없이 들어오면(로그인 전에 누른 경우) 입력창 대신 동호회 채팅으로 안내한다', async () => {
+    mine = { club: CLUB, is_member: true, inquiry: null, can_send: false, blocked_reason: '동호회 회원은 문의 대신 동호회 채팅을 이용해 주세요.' };
+    renderApp('/clubs/1/inquiry');
+    expect(await screen.findByRole('link', { name: '동호회 채팅으로 가기 ›' })).toHaveAttribute('href', '/clubs/1/chat');
+    expect(screen.queryByText('가입 전에 궁금한 점을 물어보세요')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('문의 내용 입력')).not.toBeInTheDocument();
+  });
+
+  test('답변 없이 보낼 수 있는 개수를 다 쓰면 입력창이 닫히고, 답변이 오면 다시 열린다', async () => {
+    const WAIT = '운영진의 답변을 기다려 주세요. 답변이 오면 이어서 보낼 수 있어요.';
+    const fifth = { ...ASK, id: 25, content: '다섯 번째 질문' };
+    mine = { club: CLUB, is_member: false, inquiry: INQUIRY, can_send: true, blocked_reason: null };
+    conversation = mkConversation([ASK]);
+    renderApp('/clubs/1/inquiry');
+    await screen.findByText('초보도 되나요?');
+
+    conversation = mkConversation([ASK, fifth], { can_send: false, blocked_reason: WAIT });
+    axios.post.mockResolvedValueOnce({ data: { sent: fifth } });
+    type('다섯 번째 질문');
+    submit();
+    expect(await screen.findByText(WAIT)).toBeInTheDocument();
+    expect(screen.queryByLabelText('문의 내용 입력')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: '동호회 채팅으로 가기 ›' })).not.toBeInTheDocument();
+
+    conversation = mkConversation([ASK, fifth, { ...REPLY, id: 26 }]);
+    fireEvent(document, new Event('visibilitychange'));
+    expect(await screen.findByText('네, 환영해요!')).toBeInTheDocument();
+    expect(screen.getByLabelText('문의 내용 입력')).toHaveValue('');
+    expect(screen.queryByText(WAIT)).not.toBeInTheDocument();
+  });
+
+  test("'이전 대화 더보기'를 누르면 더 오래된 대화를 위에 붙인다", async () => {
+    mine = { club: CLUB, is_member: false, inquiry: INQUIRY, can_send: true, blocked_reason: null };
+    const base = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url) => {
+      if (url.includes('before=22')) return Promise.resolve({ data: mkConversation([ASK]) });
+      if (url.includes('/api/inquiries/9/messages')) return Promise.resolve({ data: mkConversation([REPLY], { has_more: true }) });
+      return base(url);
+    });
+    renderApp('/clubs/1/inquiry');
+    await screen.findByText('네, 환영해요!');
+    fireEvent.click(screen.getByRole('button', { name: '이전 대화 더보기' }));
+    expect(await screen.findByText('초보도 되나요?')).toBeInTheDocument();
+    const rows = within(screen.getByRole('list', { name: '문의 대화' })).getAllByRole('listitem').map((li) => li.textContent);
+    expect(rows.findIndex((t) => t.includes('초보도 되나요?'))).toBeLessThan(rows.findIndex((t) => t.includes('네, 환영해요!')));
+    expect(screen.queryByRole('button', { name: '이전 대화 더보기' })).not.toBeInTheDocument();
+  });
+
+  test("보낸 문의가 없으면 '내 문의'에 안내를, 로그인이 만료됐으면 로그인 화면을 보여 준다", async () => {
+    const base = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url) => (url.endsWith('/api/me/inquiries') ? Promise.resolve({ data: { new_reply_count: 0, inquiries: [] } }) : base(url)));
+    renderApp('/my/inquiries');
+    expect(await screen.findByText('아직 보낸 문의가 없어요.')).toBeInTheDocument();
+    cleanup();
+
+    axios.get.mockImplementation((url) => (url.endsWith('/api/me/inquiries') ? Promise.reject({ response: { status: 401, data: {} } }) : base(url)));
+    renderApp('/my/inquiries');
+    expect(await screen.findByLabelText('비밀번호')).toBeInTheDocument();
   });
 
   test('보낸 문의가 있으면 대화를 이어서 보여 주고, 새 답변을 읽음으로 표시한다', async () => {
-    mine = { inquiry: INQUIRY, can_send: true, blocked_reason: null };
+    mine = { club: CLUB, is_member: false, inquiry: INQUIRY, can_send: true, blocked_reason: null };
     conversation = mkConversation([ASK, REPLY], { inquiry: { ...INQUIRY, has_new_reply: true } });
     renderApp('/clubs/1/inquiry');
     const reply = await screen.findByText('네, 환영해요!');
@@ -3304,7 +3367,7 @@ describe('가입 전 문의 (문의하는 사람 화면)', () => {
   });
 
   test('화면을 보고 있는 동안 새 답변을 다시 확인한다', async () => {
-    mine = { inquiry: INQUIRY, can_send: true, blocked_reason: null };
+    mine = { club: CLUB, is_member: false, inquiry: INQUIRY, can_send: true, blocked_reason: null };
     conversation = mkConversation([ASK]);
     renderApp('/clubs/1/inquiry');
     await screen.findByText('초보도 되나요?');
@@ -3316,7 +3379,7 @@ describe('가입 전 문의 (문의하는 사람 화면)', () => {
   });
 
   test('보낼 수 없으면 이유를 보여 주고 입력창을 숨긴다 (회원이 됐으면 채팅으로 안내)', async () => {
-    mine = { inquiry: INQUIRY, can_send: false, blocked_reason: '동호회 회원은 문의 대신 동호회 채팅을 이용해 주세요.' };
+    mine = { club: CLUB, is_member: true, inquiry: INQUIRY, can_send: false, blocked_reason: '동호회 회원은 문의 대신 동호회 채팅을 이용해 주세요.' };
     conversation = mkConversation([ASK, REPLY], { inquiry: { ...INQUIRY, closed: true }, can_send: false, blocked_reason: mine.blocked_reason });
     renderApp('/clubs/1/inquiry');
     expect(await screen.findByText(/문의 대신 동호회 채팅/)).toBeInTheDocument();
@@ -3351,7 +3414,7 @@ describe('가입 전 문의 (문의하는 사람 화면)', () => {
   test("마이페이지 '내 문의'에 새 답변 수가 보이고, 목록에서 대화로 들어간다", async () => {
     const answered = { ...INQUIRY, has_new_reply: true, last_message: { id: 22, content: '네, 환영해요!', created_at: '2020-12-23 20:10:00', from: 'staff' } };
     const waiting = { ...INQUIRY, id: 10, club: { ...INQUIRY.club, id: 4, name: '반포 3on3' }, last_message: { ...INQUIRY.last_message, content: '주차 되나요?' } };
-    mine = { inquiry: INQUIRY, can_send: true, blocked_reason: null };
+    mine = { club: CLUB, is_member: false, inquiry: INQUIRY, can_send: true, blocked_reason: null };
     const base = axios.get.getMockImplementation();
     axios.get.mockImplementation((url) => {
       if (url.endsWith('/api/me/inquiries')) return Promise.resolve({ data: { new_reply_count: 1, inquiries: [answered, waiting] } });
@@ -3414,7 +3477,7 @@ describe('가입 전 문의 (운영진 화면)', () => {
       if (url.endsWith('/api/auth/me')) return Promise.resolve({ data: { user: ME } });
       if (url.endsWith('/api/clubs/1/members')) return Promise.resolve({ data: members });
       if (url.endsWith('/api/clubs/1/inquiries')) return Promise.resolve({ data: inbox });
-      if (url.endsWith('/api/clubs/1/inquiries/me')) return Promise.resolve({ data: { inquiry: null, can_send: true, blocked_reason: null } });
+      if (url.endsWith('/api/clubs/1/inquiries/me')) return Promise.resolve({ data: { club: { id: 1, name: '잠실 셔틀콕즈' }, is_member: false, inquiry: null, can_send: true, blocked_reason: null } });
       if (url.includes('/api/inquiries/9/messages')) return Promise.resolve({ data: conversation });
       return Promise.resolve({ data: [] });
     });
@@ -3480,6 +3543,20 @@ describe('가입 전 문의 (운영진 화면)', () => {
     expect(await screen.findByText(/문의가 끝났어요/)).toBeInTheDocument();
     expect(screen.queryByLabelText('답변 입력')).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: '동호회 채팅으로 가기 ›' })).toHaveAttribute('href', '/clubs/1/chat');
+  });
+
+  test('대화를 보는 중에 권한이 없어지거나 동호회가 폐쇄되면 대화를 닫고 안내한다', async () => {
+    renderApp('/inquiries/9');
+    await screen.findByText('초보도 되나요?');
+    const base = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url) =>
+      url.includes('/api/inquiries/9/messages') ? Promise.reject({ response: { status: 404, data: { error: '문의를 찾을 수 없습니다.' } } }) : base(url)
+    );
+    fireEvent(document, new Event('visibilitychange'));
+    expect(await screen.findByText('문의를 찾을 수 없습니다.')).toBeInTheDocument();
+    expect(screen.queryByText('초보도 되나요?')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('답변 입력')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '내 모임으로' })).toHaveAttribute('href', '/my-clubs');
   });
 
   test('내가 보낸 문의를 답변 화면 주소로 열면 내 문의 화면으로 간다', async () => {

@@ -19,6 +19,7 @@ const POLL_MS = 5000;
  *   start(글)   아직 문의방이 없을 때 첫 문의를 보낸다 → { inquiry, sent } (운영진 화면에는 없다)
  *   onSeen(대화, 마지막 메시지)  맨 아래까지 보였을 때. 문의하는 사람의 읽음 표시에 쓴다
  *   title(inquiry), notice(inquiry), blockedLink(inquiry)  화면마다 다른 제목·위쪽 안내·보낼 수 없을 때의 링크
+ *               (title·blockedLink 의 inquiry 는 아직 보낸 문의가 없으면 null)
  * open·start·onSeen 은 useCallback 으로 넘긴다 (바뀌면 대화를 다시 연다).
  */
 export default function InquiryRoom({
@@ -255,7 +256,7 @@ export default function InquiryRoom({
             {blockedReason && (
               <div role="status" className="px-4 py-3 text-center text-[13px] text-gray-600 bg-gray-50 border-t border-gray-100">
                 {blockedReason}
-                {inquiry && blockedLink?.(inquiry)}
+                {blockedLink?.(inquiry)}
               </div>
             )}
 

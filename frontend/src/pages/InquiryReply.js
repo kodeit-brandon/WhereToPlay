@@ -40,7 +40,7 @@ export default function InquiryReply() {
         )
       }
       blockedLink={(inquiry) =>
-        inquiry.closed && (
+        inquiry?.closed && (
           <Link to={`/clubs/${inquiry.club.id}/chat`} className="block mt-1 font-bold text-brand-600">
             동호회 채팅으로 가기 ›
           </Link>

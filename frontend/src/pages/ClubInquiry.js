@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { MessagesSquare } from 'lucide-react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import InquiryRoom from '../components/InquiryRoom';
@@ -25,16 +25,18 @@ const markSeen = (inquiry, last) => {
 export default function ClubInquiry() {
   const { clubId } = useParams();
   const location = useLocation();
+  const [info, setInfo] = useState(null); // 서버가 준 동호회 이름과 내가 회원인지
 
   const open = useCallback(async () => {
     const mine = await fetchMyClubInquiry(clubId);
+    setInfo({ name: mine.club?.name, isMember: Boolean(mine.is_member) });
     return mine.inquiry ? fetchInquiryMessages(mine.inquiry.id) : mine;
   }, [clubId]);
   const start = useCallback((content) => startInquiry(clubId, content), [clubId]);
 
-  // 첫 문의 전에는 서버에 문의방이 없어서, 들어온 화면이 넘겨준 이름을 쓴다
+  // 첫 문의 전에는 문의방이 없어서 동호회 이름을 따로 받는다. 받기 전에는 들어온 화면이 넘겨준 이름을 쓴다
   const title = (inquiry) => {
-    const name = inquiry?.club?.name || location.state?.clubName;
+    const name = inquiry?.club?.name || info?.name || location.state?.clubName;
     return name ? `${name} 문의` : '동호회 문의';
   };
 
@@ -46,14 +48,14 @@ export default function ClubInquiry() {
       onSeen={markSeen}
       title={title}
       fallback="/my/inquiries"
-      empty={EMPTY}
+      empty={info?.isMember ? null : EMPTY}
       placeholder="예) 초보도 가입할 수 있나요?"
       inputLabel="문의 내용 입력"
       sendLabel="문의 보내기"
       sendFailText="문의를 보내지 못했어요. 다시 보내 주세요."
       errorLink={{ to: '/explore', label: '동호회 찾아보기' }}
       blockedLink={(inquiry) =>
-        inquiry.closed && (
+        (inquiry ? inquiry.closed : info?.isMember) && (
           <Link to={`/clubs/${clubId}/chat`} className="block mt-1 font-bold text-brand-600">
             동호회 채팅으로 가기 ›
           </Link>

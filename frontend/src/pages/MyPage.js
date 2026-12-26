@@ -16,7 +16,7 @@ const field =
 
 function formatDate(value) {
   if (!value) return '-';
-  // SQLite CURRENT_TIMESTAMP는 UTC 문자열("YYYY-MM-DD HH:MM:SS")
+  // DB의 created_at 은 UTC 문자열("YYYY-MM-DD HH:MM:SS")
   const d = new Date(`${value.replace(' ', 'T')}Z`);
   return Number.isNaN(d.getTime()) ? value : d.toLocaleDateString('ko-KR');
 }

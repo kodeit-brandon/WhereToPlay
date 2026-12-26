@@ -1,6 +1,7 @@
-import { AlarmClock, Check, Clock, Flame, Lock, Trophy, UserPlus, Users, Wallet } from 'lucide-react';
+import { Activity, AlarmClock, Check, Clock, Flame, Lock, Trophy, UserCheck, UserPlus, Users, Wallet } from 'lucide-react';
 import Badge from './Badge';
 import { SportIconTile } from './SportIcon';
+import { activityLines } from '../utils/clubActivity';
 
 /** 모집 상태 → 뱃지 문구/아이콘/색상 */
 export function recruitBadge(club) {
@@ -51,7 +52,9 @@ export default function ClubCard({ club, sport, joining = false, highlight = fal
   const onClick = () => (closed ? onContact(club) : onJoin(club));
   const memberText = club.max_members
     ? `${club.member_count} / ${club.max_members}명`
-    : `${club.member_count}명`;
+    : `${club.member_count}명 · 정원 제한 없음`;
+  // 최근 한 달 활동 (가입 전에 실제로 모이는 동호회인지 비교)
+  const activity = activityLines(club.activity);
 
   return (
     <li
@@ -86,6 +89,8 @@ export default function ClubCard({ club, sport, joining = false, highlight = fal
 
       <div className="mt-3 p-3 rounded-xl bg-gray-50 space-y-1.5">
         <InfoRow icon={Users} label="회원 수" value={memberText} />
+        {activity && <InfoRow icon={Activity} label="활동량" value={activity.volume} />}
+        {activity?.rate && <InfoRow icon={UserCheck} label="참석률" value={activity.rate} />}
         <InfoRow icon={Trophy} label="실력" value={club.skill_level} />
         <InfoRow icon={Clock} label="활동 시간" value={club.activity_time} />
         <InfoRow icon={Wallet} label="회비" value={won(club.monthly_fee)} />

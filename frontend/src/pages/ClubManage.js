@@ -22,7 +22,7 @@ import { SportIconTile } from '../components/SportIcon';
 
 function formatDate(value) {
   if (!value) return '-';
-  const d = new Date(`${value.replace(' ', 'T')}Z`); // SQLite UTC 문자열
+  const d = new Date(`${value.replace(' ', 'T')}Z`); // DB의 UTC 문자열
   return Number.isNaN(d.getTime()) ? value : d.toLocaleDateString('ko-KR');
 }
 

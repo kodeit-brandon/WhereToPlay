@@ -1,206 +1,34 @@
 /**
- * WhereToPlay DB 초기화 스크립트
+ * WhereToPlay 개발용 DB 초기화 스크립트 (PostgreSQL)
  *
- * 실행: node setup_db.js
- *  - wheretoplay.db 파일에 모든 테이블을 (재)생성하고 테스트용 더미 데이터를 넣습니다.
- *  - 실행할 때마다 기존 테이블을 DROP 후 다시 만들기 때문에 데이터가 초기화됩니다.
+ * 실행: npm run setup-db   (= node setup_db.js)
+ *  - backend/.env 의 DATABASE_URL 이 가리키는 DB가 없으면 먼저 만든다.
+ *  - 우리 앱의 테이블을 모두 지우고(DROP), migrations/*.sql 로 다시 만든 뒤 테스트용 더미 데이터를 넣는다.
+ *  - 실행할 때마다 데이터가 초기화되므로 개발·테스트 DB에서만 쓴다.
+ *    (데이터를 지우지 않고 테이블 변경만 적용하려면 npm run db:migrate)
  */
-const path = require('path');
-const sqlite3 = require('sqlite3').verbose();
+require('dotenv').config({ quiet: true });
+const { Client, Pool } = require('pg');
 const bcrypt = require('bcrypt');
+const { migrate } = require('./lib/migrate');
 
 // 더미 사용자 공통 비밀번호 (개발/테스트 전용)
 const DUMMY_PASSWORD = 'password123';
 const DUMMY_HASH = bcrypt.hashSync(DUMMY_PASSWORD, 10);
 
-const DB_PATH = process.env.DB_PATH || path.join(__dirname, 'wheretoplay.db');
+const DATABASE_URL = process.env.DATABASE_URL;
+const QUIET = process.env.SETUP_DB_QUIET === 'true';
+const log = (...args) => {
+  if (!QUIET) console.log(...args);
+};
 
-const SCHEMA = `
-PRAGMA foreign_keys = OFF;
-
-DROP TABLE IF EXISTS messages;
-DROP TABLE IF EXISTS chat_rooms;
-DROP TABLE IF EXISTS ledgers;
-DROP TABLE IF EXISTS rsvps;
-DROP TABLE IF EXISTS schedules;
-DROP TABLE IF EXISTS club_members;
-DROP TABLE IF EXISTS club_roles;
-DROP TABLE IF EXISTS clubs;
-DROP TABLE IF EXISTS venues;
-DROP TABLE IF EXISTS sports;
-DROP TABLE IF EXISTS users;
-
-PRAGMA foreign_keys = ON;
-
--- 1. 사용자
-CREATE TABLE users (
-  id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  email         TEXT    NOT NULL UNIQUE,
-  password_hash TEXT    NOT NULL,
-  nickname      TEXT    NOT NULL,
-  phone         TEXT,
-  profile_image TEXT,
-  bio           TEXT,
-  is_admin      INTEGER NOT NULL DEFAULT 0 CHECK (is_admin IN (0, 1)),  -- 1: 최고 관리자 (백오피스 접근)
-  created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
--- 1-1. 운동 종목 (관리자가 /admin/sports 에서 관리, venues.sport 는 종목명을 그대로 저장)
-CREATE TABLE sports (
-  id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  name       TEXT    NOT NULL UNIQUE,
-  icon       TEXT    NOT NULL DEFAULT '🏃',      -- 이모지 아이콘
-  sort_order INTEGER NOT NULL DEFAULT 0,         -- 노출 순서 (오름차순)
-  is_active  INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
-  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE INDEX idx_sports_order ON sports(sort_order);
-
--- 2. 운동 장소
-CREATE TABLE venues (
-  id          INTEGER PRIMARY KEY AUTOINCREMENT,
-  name        TEXT NOT NULL,
-  sport       TEXT NOT NULL,              -- 배드민턴, 풋살, 테니스, 농구 ...
-  address     TEXT NOT NULL,
-  lat         REAL NOT NULL,              -- 위도
-  lng         REAL NOT NULL,              -- 경도
-  phone       TEXT,
-  description TEXT,
-  image_url   TEXT,
-  status      TEXT NOT NULL DEFAULT 'pending'
-              CHECK (status IN ('pending', 'approved', 'rejected')),  -- 승인대기/승인/반려 (제보된 장소는 pending)
-  submitted_by INTEGER REFERENCES users(id) ON DELETE SET NULL,      -- 제보한 사용자 (관리자 등록이면 NULL)
-  created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE INDEX idx_venues_sport  ON venues(sport);
-CREATE INDEX idx_venues_status ON venues(status);
-CREATE INDEX idx_venues_latlng ON venues(lat, lng);
-
--- 3. 동호회
-CREATE TABLE clubs (
-  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
-  venue_id           INTEGER NOT NULL REFERENCES venues(id) ON DELETE CASCADE,
-  owner_id           INTEGER NOT NULL REFERENCES users(id),
-  name               TEXT    NOT NULL,
-  description        TEXT,
-  is_public          INTEGER NOT NULL DEFAULT 1 CHECK (is_public IN (0, 1)),  -- 1: 공개, 0: 비공개
-  recruit_status     TEXT    NOT NULL DEFAULT 'recruiting'
-                     CHECK (recruit_status IN ('recruiting', 'closing_soon', 'closed')), -- 모집중/마감임박/모집마감
-  max_members        INTEGER,
-  monthly_fee        INTEGER NOT NULL DEFAULT 0,
-  skill_level        TEXT,                                                    -- 실력/티어 (예: 초보~중수, NTRP 2.5~3.5)
-  activity_time      TEXT,                                                    -- 주 활동 시간 (예: 매주 토 09:00~12:00)
-  cover_image        TEXT,
-  created_at         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE INDEX idx_clubs_venue ON clubs(venue_id);
-
--- 3-1. 동호회 운영진 직책 (회장이 직접 만들고 권한을 정한다. 개설 시 부회장·총무 자동 생성)
-CREATE TABLE club_roles (
-  id                   INTEGER PRIMARY KEY AUTOINCREMENT,
-  club_id              INTEGER NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
-  name                 TEXT    NOT NULL,                                                   -- 직책명 (부회장, 총무 ...)
-  can_manage_schedules INTEGER NOT NULL DEFAULT 0 CHECK (can_manage_schedules IN (0, 1)),  -- 일정 관리
-  can_manage_members   INTEGER NOT NULL DEFAULT 0 CHECK (can_manage_members IN (0, 1)),    -- 회원 승인·강퇴
-  can_manage_club      INTEGER NOT NULL DEFAULT 0 CHECK (can_manage_club IN (0, 1)),       -- 동호회 정보 수정
-  sort_order           INTEGER NOT NULL DEFAULT 0,                                         -- 노출 순서 (오름차순)
-  created_at           DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  UNIQUE (club_id, name)
-);
-CREATE INDEX idx_club_roles_club ON club_roles(club_id, sort_order);
-
--- 4. 동호회 가입 명부
---  role: 'admin'(회장) | 'member'. 운영진은 role='member' + custom_role_id(직책)로 표현한다.
-CREATE TABLE club_members (
-  id             INTEGER PRIMARY KEY AUTOINCREMENT,
-  club_id        INTEGER NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
-  user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  role           TEXT    NOT NULL DEFAULT 'member'
-                 CHECK (role IN ('member', 'admin')),                             -- 일반 회원/회장
-  custom_role_id INTEGER REFERENCES club_roles(id) ON DELETE SET NULL,            -- 운영진 직책 (NULL = 일반 회원)
-  status         TEXT    NOT NULL DEFAULT 'pending'
-                 CHECK (status IN ('pending', 'approved', 'rejected', 'left')),  -- 승인대기/승인/거절/탈퇴
-  joined_at      DATETIME,
-  created_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  CHECK (role = 'member' OR custom_role_id IS NULL),                              -- 회장은 직책 없음
-  UNIQUE (club_id, user_id)
-);
-CREATE INDEX idx_club_members_user ON club_members(user_id);
-CREATE INDEX idx_club_members_custom_role ON club_members(custom_role_id);
-
--- 5. 동호회 운동 일정
-CREATE TABLE schedules (
-  id          INTEGER PRIMARY KEY AUTOINCREMENT,
-  club_id     INTEGER NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
-  venue_id    INTEGER REFERENCES venues(id) ON DELETE SET NULL,  -- 기본 장소와 다를 수 있음
-  created_by  INTEGER NOT NULL REFERENCES users(id),
-  title       TEXT    NOT NULL,
-  description TEXT,
-  start_at    DATETIME NOT NULL,                -- 현지 시각(KST) 'YYYY-MM-DD HH:MM:SS'
-  end_at      DATETIME,
-  capacity    INTEGER,                          -- 참석 정원 (NULL = 제한 없음)
-  fee         INTEGER NOT NULL DEFAULT 0 CHECK (fee >= 0),  -- 1인 참가비(원)
-  rsvp_deadline DATETIME,                       -- 참석 투표 마감 시각 (NULL = 시작 전까지)
-  created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE INDEX idx_schedules_club_start ON schedules(club_id, start_at);
-
--- 6. 일정 참석 투표
-CREATE TABLE rsvps (
-  id          INTEGER PRIMARY KEY AUTOINCREMENT,
-  schedule_id INTEGER NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
-  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  response    TEXT    NOT NULL CHECK (response IN ('attend', 'absent', 'maybe')), -- 참석/불참/미정
-  comment     TEXT,
-  updated_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  UNIQUE (schedule_id, user_id)
-);
-
--- 7. 회비 장부 (총무용)
-CREATE TABLE ledgers (
-  id          INTEGER PRIMARY KEY AUTOINCREMENT,
-  club_id     INTEGER NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
-  recorded_by INTEGER NOT NULL REFERENCES users(id),
-  member_id   INTEGER REFERENCES users(id) ON DELETE SET NULL, -- 회비 납부자 등 관련 회원 (없을 수 있음)
-  type        TEXT    NOT NULL CHECK (type IN ('income', 'expense')),  -- 입금/출금
-  category    TEXT    NOT NULL DEFAULT 'etc',  -- monthly_fee, court_rental, equipment, event, etc
-  amount      INTEGER NOT NULL CHECK (amount >= 0),   -- 원 단위
-  memo        TEXT,
-  occurred_at DATE    NOT NULL,
-  receipt_url TEXT,
-  created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE INDEX idx_ledgers_club_date ON ledgers(club_id, occurred_at);
-
--- 8. 채팅방 (1:1 / 동호회 단체방)
---   direct: user_a_id < user_b_id 로 정렬해 저장 → 같은 두 사람의 방은 하나만 존재
---   club  : club_id 로 연결, 참여자는 club_members(승인된 회원)로 판단
-CREATE TABLE chat_rooms (
-  id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  type       TEXT    NOT NULL CHECK (type IN ('direct', 'club')),
-  club_id    INTEGER UNIQUE REFERENCES clubs(id) ON DELETE CASCADE,
-  user_a_id  INTEGER REFERENCES users(id) ON DELETE CASCADE,
-  user_b_id  INTEGER REFERENCES users(id) ON DELETE CASCADE,
-  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  CHECK (
-    (type = 'club'   AND club_id IS NOT NULL AND user_a_id IS NULL AND user_b_id IS NULL) OR
-    (type = 'direct' AND club_id IS NULL AND user_a_id IS NOT NULL AND user_b_id IS NOT NULL
-                     AND user_a_id < user_b_id)
-  ),
-  UNIQUE (user_a_id, user_b_id)
-);
-
--- 9. 채팅 메시지
-CREATE TABLE messages (
-  id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  room_id    INTEGER NOT NULL REFERENCES chat_rooms(id) ON DELETE CASCADE,
-  sender_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  content    TEXT    NOT NULL,
-  type       TEXT    NOT NULL DEFAULT 'text' CHECK (type IN ('text', 'image', 'system')),
-  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE INDEX idx_messages_room_time ON messages(room_id, created_at);
-`;
+// 앱이 쓰는 테이블 (지울 때 순서는 CASCADE 로 처리)
+const TABLES = [
+  'messages', 'chat_rooms', 'ledgers', 'schedule_guests', 'rsvps', 'schedules', 'schedule_repeats', 'club_members', 'club_roles',
+  'clubs', 'venue_sports', 'venues', 'sports', 'users', 'schema_migrations',
+];
+// 마이그레이션이 만드는 함수 (표를 지워도 남으므로 따로 지운다)
+const FUNCTIONS = ['venues_sync_main_sport()'];
 
 // 더미 데이터 (서울 지역 좌표)
 // 더미 사용자 6명 + 최고 관리자(admin@test.com)의 비밀번호는 모두 DUMMY_PASSWORD(password123) 입니다.
@@ -227,6 +55,9 @@ INSERT INTO venues (name, sport, address, lat, lng, phone, description, status) 
   ('반포 한강 농구장',     '농구',     '서울 서초구 신반포로11길 40',  37.5106, 126.9960, NULL,          '야외 코트, 무료', 'approved'),
   ('마포 구민 체육센터',   '배드민턴', '서울 마포구 월드컵로 235',     37.5636, 126.9087, '02-555-5555', '평일 저녁 대관 가능', 'approved'),
   ('강남 실내 풋살파크',   '풋살',     '서울 강남구 테헤란로 152',     37.5000, 127.0365, '02-666-6666', '실내 2면', 'approved');
+
+-- 한 장소에 여러 종목: 대표 종목(venues.sport)은 트리거가 venue_sports 에 넣는다. 추가 종목만 따로 넣는다.
+INSERT INTO venue_sports (venue_id, sport) VALUES (5, '탁구');
 
 INSERT INTO clubs (venue_id, owner_id, name, description, is_public, recruit_status, max_members, monthly_fee, skill_level, activity_time, created_at) VALUES
   (1, 1, '잠실 셔틀콕즈',      '초보~중수 환영! 매주 토요일 오전',    1, 'recruiting',   30, 20000, '초보~중수',      '매주 토 09:00~12:00',    '2026-09-01 10:00:00'),
@@ -322,36 +153,75 @@ INSERT INTO messages (room_id, sender_id, content, type, created_at) VALUES
   (4, 6, '테니스 클럽 가입 신청했어요. 승인 부탁드려요!', 'text', '2026-11-15 12:00:00');
 `;
 
-function run() {
-  const db = new sqlite3.Database(DB_PATH);
-
-  db.exec(SCHEMA, (schemaErr) => {
-    if (schemaErr) {
-      console.error('❌ 테이블 생성 실패:', schemaErr.message);
-      return db.close();
+/** DATABASE_URL 의 DB가 없으면 같은 서버의 postgres DB에 접속해 만든다 */
+async function createDatabaseIfMissing() {
+  const url = new URL(DATABASE_URL);
+  const dbName = decodeURIComponent(url.pathname.replace(/^\//, ''));
+  if (!dbName) throw new Error('DATABASE_URL 에 DB 이름이 없습니다 (예: postgres://localhost:5432/wheretoplay).');
+  url.pathname = '/postgres';
+  const admin = new Client({ connectionString: url.toString() });
+  try {
+    await admin.connect();
+  } catch {
+    return; // postgres DB에 못 붙으면 만들기는 건너뛰고, 아래에서 원래 DB 연결 오류를 보여 준다
+  }
+  try {
+    const { rows } = await admin.query('SELECT 1 FROM pg_database WHERE datname = $1', [dbName]);
+    if (rows.length === 0) {
+      await admin.query(`CREATE DATABASE "${dbName.replace(/"/g, '""')}"`);
+      log(`✅ DB 생성: ${dbName}`);
     }
-    console.log('✅ 테이블 생성 완료');
-
-    db.exec(`BEGIN; ${SEED} COMMIT;`, (seedErr) => {
-      if (seedErr) {
-        console.error('❌ 더미 데이터 삽입 실패:', seedErr.message);
-        return db.exec('ROLLBACK;', () => db.close());
-      }
-
-      const tables = ['users', 'sports', 'venues', 'clubs', 'club_roles', 'club_members', 'schedules', 'rsvps', 'ledgers', 'chat_rooms', 'messages'];
-      const counts = tables.map((t) => `SELECT '${t}' AS tbl, COUNT(*) AS cnt FROM ${t}`).join(' UNION ALL ');
-      db.all(counts, (err, rows) => {
-        if (!err) {
-          console.log('✅ 더미 데이터 삽입 완료');
-          console.table(rows);
-        }
-        console.log(`📁 DB 파일: ${DB_PATH}`);
-        console.log(`🔑 더미 계정 비밀번호: ${DUMMY_PASSWORD} (예: minsu@test.com)`);
-        console.log(`🛡️  최고 관리자: admin@test.com / ${DUMMY_PASSWORD}`);
-        db.close();
-      });
-    });
-  });
+  } finally {
+    await admin.end();
+  }
 }
 
-run();
+async function run() {
+  if (!DATABASE_URL) {
+    console.error('❌ DATABASE_URL 이 없습니다. backend/.env 에 넣어 주세요 (backend/.env.example 참고).');
+    process.exit(1);
+  }
+  await createDatabaseIfMissing();
+
+  const pool = new Pool({ connectionString: DATABASE_URL });
+  try {
+    await pool.query(`DROP TABLE IF EXISTS ${TABLES.join(', ')} CASCADE`);
+    await pool.query(`DROP FUNCTION IF EXISTS ${FUNCTIONS.join(', ')} CASCADE`);
+    log('✅ 기존 테이블 삭제');
+    await migrate(pool, { log });
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(SEED);
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw new Error(`더미 데이터 삽입 실패: ${err.message}`);
+    } finally {
+      client.release();
+    }
+
+    const tables = TABLES.filter((t) => t !== 'schema_migrations');
+    const existing = (await pool.query('SELECT tablename FROM pg_tables WHERE schemaname = current_schema()')).rows.map(
+      (r) => r.tablename
+    );
+    const counts = tables
+      .filter((t) => existing.includes(t))
+      .map((t) => `SELECT '${t}' AS tbl, COUNT(*)::int AS cnt FROM ${t}`)
+      .join(' UNION ALL ');
+    const { rows } = await pool.query(counts);
+    log('✅ 더미 데이터 삽입 완료');
+    if (!QUIET) console.table(rows);
+    log(`🐘 DB: ${new URL(DATABASE_URL).pathname.slice(1)}`);
+    log(`🔑 더미 계정 비밀번호: ${DUMMY_PASSWORD} (예: minsu@test.com)`);
+    log(`🛡️  최고 관리자: admin@test.com / ${DUMMY_PASSWORD}`);
+  } finally {
+    await pool.end();
+  }
+}
+
+run().catch((err) => {
+  console.error('❌ DB 초기화 실패:', err.message);
+  process.exit(1);
+});

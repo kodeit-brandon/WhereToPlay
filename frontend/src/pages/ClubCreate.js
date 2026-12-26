@@ -1,19 +1,19 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, List, MapPin, MapPinPlus, Sparkles } from 'lucide-react';
+import { useCallback, useState } from 'react';
+import { ChevronDown, List, MapPin, MapPinPlus, Sparkles } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
 import LocationPicker from '../components/LocationPicker';
 import { FormError, SubmitButton, TextField } from '../components/AuthLayout';
-import { PinIcon } from '../components/Icons';
 import { createClub } from '../api/clubs';
-import { fetchVenues } from '../api/schedules';
 import { errorMessage } from '../api/auth';
 import { useAuth } from '../auth/AuthContext';
 import { useSports } from '../sports/sportsStore';
-import SportIcon, { SportIconTile, sportTone } from '../components/SportIcon';
+import VenueSearchPicker from '../components/VenueSearchPicker';
 
 const NAME_MAX = 30;
 const INTRO_MAX = 60;
+// 누르면 실력 칸에 그대로 들어간다. 탐색의 실력 조건이 읽을 수 있는 말이다 (backend/lib/clubFilter.js)
+const SKILL_PRESETS = ['누구나', '초보', '초보~중수', '중수 이상'];
 
 const fieldBox =
   'w-full px-4 py-3 min-h-[52px] rounded-xl bg-white text-[15px] text-gray-900 placeholder-gray-400 border border-gray-200 outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10';
@@ -46,67 +46,6 @@ function SectionTitle({ step, children, optional }) {
       {children}
       {optional && <span className="text-xs font-medium text-gray-400">(선택)</span>}
     </h2>
-  );
-}
-
-/** 목록에서 기존 장소 고르기 */
-function VenueListPicker({ venues, selectedId, onSelect }) {
-  const [sport, setSport] = useState('전체');
-  const sports = useMemo(() => ['전체', ...new Set((venues || []).map((v) => v.sport))], [venues]);
-  const shown = (venues || []).filter((v) => sport === '전체' || v.sport === sport);
-
-  return (
-    <>
-      <div className="mt-3 -mx-5 px-5 flex gap-2 overflow-x-auto no-scrollbar">
-        {sports.map((s) => (
-          <button
-            key={s}
-            type="button"
-            onClick={() => setSport(s)}
-            aria-pressed={sport === s}
-            className={`shrink-0 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-[13px] font-semibold border transition-colors
-              ${sport === s ? 'bg-brand-500 text-white border-brand-500' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'}`}
-          >
-            {s !== '전체' && <SportIcon name={s} className={`w-4 h-4 ${sport === s ? '' : sportTone(s).fg}`} strokeWidth={2} />}
-            {s}
-          </button>
-        ))}
-      </div>
-      <ul role="radiogroup" aria-label="주 활동 장소" className="mt-3 space-y-2">
-        {!venues && [0, 1, 2].map((i) => <li key={i} className="h-[76px] bg-white rounded-2xl shadow-card animate-pulse" />)}
-        {shown.map((v) => {
-          const checked = selectedId === v.id;
-          return (
-            <li key={v.id}>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={checked}
-                onClick={() => onSelect(v.id)}
-                className={`w-full text-left flex items-center gap-3 p-3 rounded-2xl bg-white shadow-card border-2 transition
-                  ${checked ? 'border-brand-500' : 'border-transparent'}`}
-              >
-                <SportIconTile name={v.sport} className="w-12 h-12 rounded-xl" iconClassName="w-6 h-6" />
-                <span className="flex-1 min-w-0">
-                  <span className="block font-bold text-gray-900 truncate">{v.name}</span>
-                  <span className="flex items-center gap-1 text-xs text-gray-500 truncate">
-                    <PinIcon className="w-3 h-3 shrink-0" />
-                    {v.address}
-                  </span>
-                </span>
-                <span
-                  className={`w-6 h-6 shrink-0 rounded-full flex items-center justify-center text-xs font-bold
-                    ${checked ? 'bg-brand-500 text-white' : 'border-2 border-gray-200'}`}
-                  aria-hidden
-                >
-                  {checked && <Check className="w-3.5 h-3.5" strokeWidth={3} />}
-                </span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-    </>
   );
 }
 
@@ -188,7 +127,7 @@ function NewVenueForm({ form, onChange, onLocation, onAddress, onPlaceSelect }) 
 export default function ClubCreate() {
   const navigate = useNavigate();
   const { logout } = useAuth();
-  const [venues, setVenues] = useState(null);
+  const [pickedVenue, setPickedVenue] = useState(null); // 목록에서 고른 장소 객체
   const [venueMode, setVenueMode] = useState('list'); // 'list' | 'new'
   const [form, setForm] = useState({
     venueId: null,
@@ -209,12 +148,8 @@ export default function ClubCreate() {
   });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    fetchVenues()
-      .then(setVenues)
-      .catch((err) => setError(errorMessage(err, '장소 목록을 불러오지 못했어요.')));
-  }, []);
+  // 정원·월 회비는 처음 만드는 사람에게 부담이라 '선택 정보'로 접어 둔다 (2026-12-21, 브랜든)
+  const [extraOpen, setExtraOpen] = useState(false);
 
   const onChange = (e) => setForm((f) => ({ ...f, [e.target.name]: e.target.value }));
   const onLocation = useCallback(({ lat, lng }) => setForm((f) => ({ ...f, lat, lng })), []);
@@ -228,7 +163,7 @@ export default function ClubCreate() {
 
   const placeholderName = (() => {
     if (venueMode === 'new' && form.venueName) return `예) ${form.venueName.split(' ')[0]} ${form.venueSport || '운동'} 클럽`;
-    const v = venues?.find((x) => x.id === form.venueId);
+    const v = pickedVenue;
     return v ? `예) ${v.name.split(' ')[0]} ${v.sport} 클럽` : '예) 잠실 셔틀콕즈';
   })();
 
@@ -277,8 +212,9 @@ export default function ClubCreate() {
       }
       // 직접 등록하려던 장소가 이미 목록에 있으면 목록 모드로 바꾸고 그 장소를 골라 준다
       const existing = err?.response?.data?.existing_venue;
-      if (existing && venues?.some((v) => v.id === existing.id)) {
+      if (existing) {
         setVenueMode('list');
+        setPickedVenue({ id: existing.id, name: existing.name, sport: existing.sport || form.venueSport, address: existing.address });
         setForm((f) => ({ ...f, venueId: existing.id }));
         setError(`'${existing.name}'은(는) 이미 등록된 장소라 목록에서 선택해 두었어요. 다시 개설하기를 눌러 주세요.`);
       } else {
@@ -332,10 +268,13 @@ export default function ClubCreate() {
 
             {venueMode === 'list' ? (
               <>
-                <VenueListPicker
-                  venues={venues}
-                  selectedId={form.venueId}
-                  onSelect={(id) => setForm((f) => ({ ...f, venueId: id }))}
+                <VenueSearchPicker
+                  ariaLabel="주 활동 장소"
+                  selected={pickedVenue}
+                  onSelect={(v) => {
+                    setPickedVenue(v);
+                    setForm((f) => ({ ...f, venueId: v.id }));
+                  }}
                 />
                 <button
                   type="button"
@@ -389,8 +328,55 @@ export default function ClubCreate() {
             <div className="grid grid-cols-2 gap-3">
               <TextField id="skillLevel" name="skillLevel" label="실력" placeholder="예) 초보~중수" maxLength={20} value={form.skillLevel} onChange={onChange} />
               <TextField id="activityTime" name="activityTime" label="주 활동 시간" placeholder="예) 매주 토 오전" maxLength={30} value={form.activityTime} onChange={onChange} />
-              <TextField id="maxMembers" name="maxMembers" type="number" inputMode="numeric" min={2} max={999} label="정원 (명)" placeholder="제한 없음" value={form.maxMembers} onChange={onChange} />
-              <TextField id="monthlyFee" name="monthlyFee" type="number" inputMode="numeric" min={0} step={1000} label="월 회비 (원)" placeholder="0" value={form.monthlyFee} onChange={onChange} />
+            </div>
+            <div>
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="실력 빠른 선택">
+                {SKILL_PRESETS.map((label) => {
+                  const on = form.skillLevel.trim() === label;
+                  return (
+                    <button
+                      key={label}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => setForm((f) => ({ ...f, skillLevel: on ? '' : label }))}
+                      className={`h-8 px-3 rounded-full text-xs font-semibold border transition-colors
+                        ${on ? 'bg-brand-500 text-white border-brand-500' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-1.5 pl-1 text-xs text-gray-400">실력과 요일을 적어 두면 조건으로 찾는 사람에게 보여요.</p>
+            </div>
+
+            {/* 선택 정보: 정원·월 회비. 비워 두면 동호회 화면에 '제한 없음'·'회비 없음'으로 보인다 */}
+            <div className="rounded-2xl bg-white border border-gray-200">
+              <button
+                type="button"
+                onClick={() => setExtraOpen((o) => !o)}
+                aria-expanded={extraOpen}
+                aria-controls="club-extra-info"
+                className="w-full flex items-center justify-between gap-2 px-4 py-3 text-left"
+              >
+                <span>
+                  <span className="block text-sm font-bold text-gray-700">선택 정보</span>
+                  <span className="block text-xs text-gray-400">
+                    {extraOpen
+                      ? '비워 두면 정원은 제한 없음, 회비는 회비 없음으로 보여요.'
+                      : `정원 ${form.maxMembers ? `${form.maxMembers}명` : '제한 없음'} · ${
+                          Number(form.monthlyFee) > 0 ? `월 ${Number(form.monthlyFee).toLocaleString()}원` : '회비 없음'
+                        }`}
+                  </span>
+                </span>
+                <ChevronDown className={`w-5 h-5 text-gray-400 transition-transform ${extraOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
+              </button>
+              {extraOpen && (
+                <div id="club-extra-info" className="grid grid-cols-2 gap-3 px-4 pb-4">
+                  <TextField id="maxMembers" name="maxMembers" type="number" inputMode="numeric" min={2} max={999} label="정원 (명)" placeholder="제한 없음" value={form.maxMembers} onChange={onChange} />
+                  <TextField id="monthlyFee" name="monthlyFee" type="number" inputMode="numeric" min={0} step={1000} label="월 회비 (원)" placeholder="회비 없음" value={form.monthlyFee} onChange={onChange} />
+                </div>
+              )}
             </div>
           </section>
 

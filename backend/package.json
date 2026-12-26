@@ -4,9 +4,12 @@
   "description": "",
   "main": "server.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "jest --runInBand",
     "setup-db": "node setup_db.js",
-    "start": "node server.js"
+    "db:migrate": "node migrate.js",
+    "start": "node server.js",
+    "import:facilities": "node import_facilities.js",
+    "repeats:fill": "node fill_repeats.js"
   },
   "keywords": [],
   "author": "",
@@ -19,7 +22,18 @@
     "express": "^5.3.0",
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.5.0",
-    "socket.io": "^4.8.4",
-    "sqlite3": "^6.0.1"
+    "pg": "^8.23.1",
+    "socket.io": "^4.8.4"
+  },
+  "devDependencies": {
+    "jest": "^29.7.0",
+    "socket.io-client": "^4.8.4",
+    "supertest": "^7.3.2"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "testMatch": [
+      "**/tests/**/*.test.js"
+    ]
   }
 }

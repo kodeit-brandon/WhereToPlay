@@ -13,6 +13,7 @@ import ClubDetail from './pages/ClubDetail';
 import ScheduleForm from './pages/ScheduleForm';
 import ClubChat from './pages/ClubChat';
 import ClubCreate from './pages/ClubCreate';
+import GuestApply from './pages/GuestApply';
 import RequireAuth from './components/RequireAuth';
 import RequireAdmin from './components/RequireAdmin';
 import AdminLayout from './admin/AdminLayout';
@@ -85,6 +86,14 @@ export function AppRoutes() {
         element={
           <RequireAuth>
             <ClubChat />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/schedules/:scheduleId/guest"
+        element={
+          <RequireAuth>
+            <GuestApply />
           </RequireAuth>
         }
       />

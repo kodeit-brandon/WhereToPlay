@@ -307,6 +307,30 @@ describe('끝나는 날 없는 반복 API', () => {
     expect(await rowsOf(id)).toHaveLength(2); // 방금 돌렸으니 건너뛴다
   });
 
+  test('만드는 순간 다른 회원이 일정을 열어도 등록이 실패하지 않는다 (2026-12-27)', async () => {
+    const openList = () => as(request(app).get('/api/clubs/1/schedules'), USERS.yuna);
+    for (let round = 0; round < 8; round += 1) {
+      const [res] = await Promise.all([createSchedule(endlessRepeat(`동시에 열기 ${round}`)), ...Array.from({ length: 6 }, openList)]);
+      expect(res.status).toBe(201);
+      const rows = await rowsOf(res.body.repeat_id);
+      expect(res.body.schedule_ids).toEqual(rows.map((r) => r.id));
+      await stop(res.body.repeat_id);
+    }
+  });
+
+  test('8주치 일정이 30개를 넘어도 다가오는 일정 목록에 모두 나온다 (2026-12-27)', async () => {
+    const first = dayAfter(1);
+    const res = await createSchedule({
+      title: '평일 새벽 운동',
+      start_at: `${ymd(first)} 06:00`,
+      repeat: { weekdays: [1, 2, 3, 4, 5], interval_weeks: 1 },
+    });
+    expect(res.body.count).toBe(40);
+    const list = await as(request(app).get('/api/clubs/1/schedules'), USERS.yuna);
+    expect(list.body.schedules.filter((x) => x.title === '평일 새벽 운동')).toHaveLength(40);
+    await stop(res.body.repeat_id);
+  });
+
   test('동호회를 폐쇄하면 반복 규칙도 지워진다', async () => {
     const res = await createSchedule(endlessRepeat('폐쇄 전 반복'));
     expect(res.status).toBe(201);

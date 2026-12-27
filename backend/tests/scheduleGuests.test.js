@@ -602,3 +602,86 @@ describe('내 일정에 확정된 급구 (3차)', () => {
     expect(items[0].is_guest).toBe(false);
   });
 });
+
+describe('게스트였던 사람이 회원이 된 뒤의 참석 투표, 동시에 몰릴 때 (2026-12-27)', () => {
+  const memberStatus = (status, userId) =>
+    dbRun(
+      `INSERT INTO club_members (club_id, user_id, role, status) VALUES (1, ?, 'member', ?)
+       ON CONFLICT (club_id, user_id) DO UPDATE SET status = excluded.status`,
+      [userId, status]
+    );
+
+  // 가입 대기 중인 지영이 게스트로 먼저 확정되고, 그 뒤 가입이 승인되는 흐름
+  async function guestThenMember({ capacity = 10, status = 'approved' } = {}) {
+    await memberStatus('pending', USERS.jiyoung);
+    const id = await newGuestSchedule({ guestSlots: 1, capacity, days: 9 });
+    expect((await apply(id, {}, USERS.jiyoung)).status).toBe(201);
+    const row = await guestRow(id, USERS.jiyoung);
+    if (status === 'approved') expect((await decide(id, row.id, 'approved')).status).toBe(200);
+    await memberStatus('approved', USERS.jiyoung);
+    return id;
+  }
+  afterAll(() => memberStatus('pending', USERS.jiyoung));
+
+  test('참석으로 투표하면 회원 참석으로 옮겨져 한 사람이 두 자리를 차지하지 않는다', async () => {
+    const id = await guestThenMember();
+    const res = await rsvp(id, 'attend', USERS.jiyoung);
+    expect(res.status).toBe(200);
+    expect(res.body.schedule.counts.attend).toBe(1);
+    expect(res.body.schedule.guest).toMatchObject({ slots: 1, approved: 0, open: true });
+    expect(res.body.schedule.attendees.guests).toEqual([]);
+    expect((await guestRow(id, USERS.jiyoung)).status).toBe('cancelled');
+  });
+
+  test('정원이 찼어도 이미 확정된 자기 자리로는 참석 투표할 수 있다', async () => {
+    const id = await guestThenMember({ capacity: 1 });
+    const before = (await detail(id, USERS.jiyoung)).body.schedule;
+    expect(before).toMatchObject({ close_reason: 'full', can_attend: true });
+    expect((await detail(id, USERS.yuna)).body.schedule.can_attend).toBe(false);
+    const res = await rsvp(id, 'attend', USERS.jiyoung);
+    expect(res.status).toBe(200);
+    expect(res.body.schedule.counts.attend).toBe(1);
+    expect((await rsvp(id, 'attend', USERS.yuna)).status).toBe(409);
+  });
+
+  test('불참으로 투표하면 게스트 자리가 비고, 승인 대기 신청도 목록에서 빠진다', async () => {
+    const id = await guestThenMember();
+    const res = await rsvp(id, 'absent', USERS.jiyoung);
+    expect(res.body.schedule.counts).toMatchObject({ attend: 0, absent: 1 });
+    expect(res.body.schedule.guest.approved).toBe(0);
+
+    const waiting = await guestThenMember({ status: 'pending' });
+    expect((await rsvp(waiting, 'attend', USERS.jiyoung)).body.schedule.guest.pending).toBe(0);
+  });
+
+  test('참석 투표가 동시에 몰려도 정원을 넘지 않는다', async () => {
+    const ids = [];
+    for (let i = 0; i < 8; i += 1) {
+      const { lastID } = await dbRun('INSERT INTO users (email, password_hash, nickname) VALUES (?, ?, ?)', [
+        `rush${i}@test.com`,
+        'x',
+        `몰림${i}`,
+      ]);
+      await memberStatus('approved', lastID);
+      ids.push(lastID);
+    }
+    for (let round = 0; round < 3; round += 1) {
+      const id = await newGuestSchedule({ guestSlots: 1, capacity: 2, days: 10 });
+      const results = await Promise.all(ids.map((u) => rsvp(id, 'attend', u)));
+      expect(results.map((r) => r.status).sort()).toEqual([200, 200, 409, 409, 409, 409, 409, 409]);
+      expect((await detail(id, USERS.minsu)).body.schedule.counts.attend).toBe(2);
+    }
+    await dbRun('DELETE FROM users WHERE id = ANY(?::int[])', [ids]);
+  });
+
+  test('게스트를 동시에 승인해도 게스트 인원을 넘지 않는다', async () => {
+    for (let round = 0; round < 3; round += 1) {
+      const id = await newGuestSchedule({ guestSlots: 1, capacity: 10, days: 11 });
+      await apply(id, {}, USERS.donghyun);
+      await apply(id, {}, USERS.admin);
+      const rows = [await guestRow(id, USERS.donghyun), await guestRow(id, USERS.admin)];
+      const results = await Promise.all(rows.map((r) => decide(id, r.id, 'approved')));
+      expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    }
+  });
+});

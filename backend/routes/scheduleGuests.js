@@ -23,7 +23,7 @@ const GUEST_STATUSES = ['pending', 'approved', 'rejected', 'cancelled'];
 const DECISIONS = ['approved', 'rejected'];
 const MESSAGE_MAX = 100;
 
-function createScheduleGuestsRouter({ dbGet, dbAll, dbRun, clubAuth }) {
+function createScheduleGuestsRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth }) {
   const { getAuthorizedClubContext } = clubAuth;
   const router = express.Router();
 
@@ -279,9 +279,11 @@ function createScheduleGuestsRouter({ dbGet, dbAll, dbRun, clubAuth }) {
     }
     if (s.guest_slots == null) return res.status(409).json({ error: "'게스트 필요'를 끈 일정이라 승인할 수 없어요." });
 
-    // 인원 확인과 승인을 한 문장으로 처리한다 (참석 투표와 같은 방식)
-    const { changes } = await dbRun(
-      `UPDATE schedule_guests SET status = 'approved', decided_by = ?, updated_at = (now() AT TIME ZONE 'UTC')
+    // 일정 줄을 잠근 뒤 인원을 확인하고 승인한다 (참석 투표와 같은 방식). 동시에 승인해도 자리를 넘지 않는다
+    const approved = await dbTransaction([
+      { sql: 'SELECT id FROM schedules WHERE id = ? FOR UPDATE', params: [s.id], mustChange: true },
+      {
+        sql: `UPDATE schedule_guests SET status = 'approved', decided_by = ?, updated_at = (now() AT TIME ZONE 'UTC')
        WHERE id = ? AND status = 'pending'
          AND EXISTS (
            SELECT 1 FROM schedules s
@@ -292,9 +294,14 @@ function createScheduleGuestsRouter({ dbGet, dbAll, dbRun, clubAuth }) {
                   (SELECT COUNT(*) FROM rsvps r WHERE r.schedule_id = s.id AND r.response = 'attend')
                   + (SELECT COUNT(*) FROM schedule_guests x WHERE x.schedule_id = s.id AND x.status = 'approved')
                   < s.capacity))`,
-      [req.user.id, app.id]
-    );
-    if (changes === 0) {
+        params: [req.user.id, app.id],
+        mustChange: true,
+      },
+    ]).catch((err) => {
+      if (err.code === 'TX_CONFLICT') return null;
+      throw err;
+    });
+    if (!approved) {
       return res.status(409).json({ error: '게스트 자리나 일정 정원이 모두 찼어요. 인원을 늘린 뒤 승인해 주세요.' });
     }
     return res.json({ message: '참여를 확정했어요.', application: await getApplication(app.id) });

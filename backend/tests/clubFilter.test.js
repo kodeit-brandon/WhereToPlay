@@ -42,6 +42,10 @@ describe('parseSkillLevels — 실력 글자 읽기', () => {
     ['NTRP 2.5~3.5', [B, I]],
     ['NTRP 4.0 이상', [A]],
     ['ntrp 3 ~ 4', [I, A]],
+    ['초보자~고수', [B, I, A]],
+    ['초급자부터 상급자까지', [B, I, A]],
+    ['중급자 이상', [I, A]],
+    ['초보는 사절, 중수부터', [I, A]],
     ['3.0~3.5', [I]],
   ])('%s', (text, expected) => {
     expect(parseSkillLevels(text)).toEqual(expected);
@@ -69,6 +73,12 @@ describe('parseActivityDays — 활동 시간 글자에서 요일 읽기', () =>
     ['토09:00', [6]],
     ['매월 첫째 일요일', [0]],
     ['일요일', [0]],
+    ['매주 토요일 3시간', [6]],
+    ['월요일 2번', [1]],
+    ['토·일 3시간', [0, 6]],
+    ['토 19-22, 일요일 10-12', [0, 6]],
+    ['화 7~9 월 8~10', [1, 2]],
+    ['토요일 월 2회', [6]],
   ])('%s', (text, expected) => {
     expect(parseActivityDays(text)).toEqual(expected);
   });

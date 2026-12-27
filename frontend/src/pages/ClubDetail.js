@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CalendarDays, CalendarX2, Lock, MessageCircle, Plus, Settings } from 'lucide-react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
@@ -31,6 +31,12 @@ export default function ClubDetail() {
   const [detail, setDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [voting, setVoting] = useState(false);
+  // 지금 열린 일정. 늦게 온 다른 일정의 응답이 열린 창의 내용을 바꾸지 않게 비교한다
+  const openIdRef = useRef(null);
+  openIdRef.current = openId;
+  const showDetail = (s) => {
+    if (openIdRef.current === s.id) setDetail(s);
+  };
 
   // 일정 등록 후 넘어온 토스트 메시지는 한 번만 보여주고 history state에서 지운다
   useEffect(() => {
@@ -72,17 +78,22 @@ export default function ClubDetail() {
   }, [toast]);
 
   const openSheet = (schedule) => {
-    setOpenId(schedule.id);
+    const { id } = schedule;
+    openIdRef.current = id;
+    setOpenId(id);
     setDetail(null);
     setDetailLoading(true);
-    fetchSchedule(schedule.id)
-      .then(setDetail)
+    fetchSchedule(id)
+      .then(showDetail)
       .catch((err) => {
+        if (openIdRef.current !== id) return;
         setOpenId(null);
         const msg = handleError(err, '일정 정보를 불러오지 못했어요.');
         if (msg) window.alert(msg);
       })
-      .finally(() => setDetailLoading(false));
+      .finally(() => {
+        if (openIdRef.current === id) setDetailLoading(false);
+      });
   };
   const closeSheet = useCallback(() => setOpenId(null), []);
 
@@ -93,10 +104,11 @@ export default function ClubDetail() {
     }));
 
   const onVote = async (response) => {
+    const id = openId;
     setVoting(true);
     try {
-      const res = await voteSchedule(openId, response);
-      setDetail(res.schedule);
+      const res = await voteSchedule(id, response);
+      showDetail(res.schedule);
       replaceInList(res.schedule);
       setToast(res.message);
     } catch (err) {
@@ -104,9 +116,9 @@ export default function ClubDetail() {
       if (msg) window.alert(msg);
       // 정원 마감 등으로 실패했으면 최신 상태로 갱신
       if (err?.response?.status === 409) {
-        fetchSchedule(openId)
+        fetchSchedule(id)
           .then((s) => {
-            setDetail(s);
+            showDetail(s);
             replaceInList(s);
           })
           .catch(() => {});
@@ -119,10 +131,9 @@ export default function ClubDetail() {
   // 운영진이 급구 신청을 승인·거절하면 확정 인원·정원 마감이 바뀌므로 일정 상세를 다시 받는다
   const onGuestChanged = (message) => {
     if (message) setToast(message);
-    const id = openId;
-    fetchSchedule(id)
+    fetchSchedule(openId)
       .then((s) => {
-        setDetail((d) => (d && d.id === id ? s : d));
+        showDetail(s);
         replaceInList(s);
       })
       .catch(() => {});

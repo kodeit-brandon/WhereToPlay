@@ -70,7 +70,7 @@ export default function ScheduleSheet({
   let notice = null;
   if (s.close_reason === 'started') notice = '이미 시작했거나 지난 일정이라 투표할 수 없어요.';
   else if (s.close_reason === 'deadline') notice = '투표가 마감되었어요.';
-  else if (s.close_reason === 'full' && s.my_response !== 'attend') notice = '정원이 다 찼어요. 불참·미정으로만 응답할 수 있어요.';
+  else if (s.close_reason === 'full' && !s.can_attend) notice = '정원이 다 찼어요. 불참·미정으로만 응답할 수 있어요.';
 
   return (
     <div>

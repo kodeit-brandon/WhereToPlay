@@ -29,7 +29,7 @@ function normalizeDateTime(value) {
   return `${y}-${mo}-${d} ${h}:${mi}:${sec}`;
 }
 
-
+/** 자리표시자 순서: 보는 사람 id 두 번(내 응답, 내가 확정 게스트인지), 그다음 WHERE 의 값 */
 const SCHEDULE_SELECT = `
   SELECT s.id, s.club_id, s.title, s.description, s.start_at, s.end_at, s.capacity, s.fee,
          s.rsvp_deadline, s.created_at, s.guest_slots, s.repeat_id, s.repeat_date, s.repeat_custom,
@@ -42,6 +42,8 @@ const SCHEDULE_SELECT = `
          COALESCE(SUM((r.response = 'maybe')::int), 0)  AS maybe_count,
          COALESCE(SUM((r.response = 'absent')::int), 0) AS absent_count,
          (SELECT me.response FROM rsvps me WHERE me.schedule_id = s.id AND me.user_id = ?) AS my_response,
+         EXISTS (SELECT 1 FROM schedule_guests mg
+                 WHERE mg.schedule_id = s.id AND mg.user_id = ? AND mg.status = 'approved') AS am_guest,
          (SELECT COUNT(*) FROM schedule_guests g WHERE g.schedule_id = s.id AND g.status = 'approved') AS guest_count,
          (SELECT COUNT(*) FROM schedule_guests g WHERE g.schedule_id = s.id AND g.status = 'pending')  AS guest_pending_count,
          (s.start_at <= LOCALTIMESTAMP(0))::int AS is_started,
@@ -98,7 +100,8 @@ function scheduleDto(s) {
     is_closed: closeReason !== null, // 시작됨 / 투표 마감 / 정원 마감
     close_reason: closeReason, // 'started' | 'deadline' | 'full' | null
     can_vote: !voteClosed, // 불참·미정으로 바꾸는 건 정원이 차도 가능
-    can_attend: !voteClosed && (!isFull || s.my_response === 'attend'),
+    // 정원이 찼어도 이미 자리가 있는 사람은 참석할 수 있다 (참석 투표한 회원, 게스트로 확정된 뒤 회원이 된 사람)
+    can_attend: !voteClosed && (!isFull || s.my_response === 'attend' || s.am_guest === true),
     created_by: s.creator_id ? { id: s.creator_id, nickname: s.creator_nickname } : null,
     created_at: s.created_at,
   };
@@ -107,7 +110,7 @@ function scheduleDto(s) {
 function createScheduleHelpers({ dbGet, dbAll }) {
   /** 일정 상세 + 응답자 명단(닉네임만 공개) */
   async function getScheduleDetail(scheduleId, userId) {
-    const row = await dbGet(`${SCHEDULE_SELECT} WHERE s.id = ? GROUP BY s.id, v.id, u.id`, [userId, scheduleId]);
+    const row = await dbGet(`${SCHEDULE_SELECT} WHERE s.id = ? GROUP BY s.id, v.id, u.id`, [userId, userId, scheduleId]);
     if (!row) return null;
     const people = await dbAll(
       `SELECT r.user_id, r.response, r.comment, u.nickname, u.profile_image

@@ -62,15 +62,15 @@ function parseSkillLevels(text) {
   };
   tokens.forEach((tok, i) => {
     const after = t.slice(tok.end);
-    if (/^\s*자?\s*(사절|불가|제외)/.test(after)) {
+    if (/^\s*자?\s*(는|은)?\s*(사절|불가|제외)/.test(after)) {
       excluded.add(tok.level);
       return;
     }
     found.add(tok.level);
-    if (/^\s*(이상|부터|↑|\+)/.test(after)) addRange(tok.level, 2);
-    if (/^\s*(이하|까지|↓)/.test(after)) addRange(0, tok.level);
+    if (/^\s*자?\s*(이상|부터|↑|\+)/.test(after)) addRange(tok.level, 2);
+    if (/^\s*자?\s*(이하|까지|↓)/.test(after)) addRange(0, tok.level);
     const next = tokens[i + 1];
-    if (next && /^\s*[~\-–∼〜]\s*$/.test(t.slice(tok.end, next.start))) addRange(tok.level, next.level);
+    if (next && /^\s*자?\s*[~\-–∼〜]\s*$/.test(t.slice(tok.end, next.start))) addRange(tok.level, next.level);
   });
   return SKILLS.filter((_, i) => found.has(i) && !excluded.has(i));
 }
@@ -91,8 +91,9 @@ function parseActivityDays(text) {
 
   const tokens = text
     .replace(/\d{1,2}\s*:\s*\d{2}/g, ' ') // 시각
-    .replace(/[월일]\s*\d+(\s*[~\-–∼〜]\s*\d+)?\s*(회|번|시간)/g, ' ') // 월 2회, 일 2시간
-    .replace(/\d+\s*[월일]/g, ' ') // 12월, 15일
+    // 월 2회, 일 2시간. '토요일 3시간'·'토·일 3시간'의 일은 요일이라 남긴다
+    .replace(/(?<!요|[월화수목금토일]\s*[·,/]\s*|[월화수목금토])[월일]\s*\d+(\s*[~\-–∼〜]\s*\d+)?\s*(회|번|시간)/g, ' ')
+    .replace(/\d+[월일](?!요일)/g, ' ') // 12월, 15일 ('7~9 월'처럼 띄어 쓴 것은 요일)
     .replace(/매주|격주|매월|매달|평일|주중|주말|요일|마다|오전|오후|저녁|새벽|아침|점심|밤|낮/g, ' ')
     .replace(/([월화수목금토일])\s*(와|과|및|하고)\s*(?=[월화수목금토일])/g, '$1 ')
     .replace(/\s*[~\-–∼〜]\s*/g, '~')

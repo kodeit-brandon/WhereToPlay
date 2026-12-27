@@ -121,9 +121,11 @@ export default function ScheduleForm() {
     guestWasOn: false, // 수정 전 일정이 게스트를 받고 있었는지
     repeatOn: false, // 반복 일정 (새 일정만)
     weekdays: [], // 반복 요일 0 일 ~ 6 토
+    weekdaysAuto: false, // 요일이 모임 날짜를 따라 자동으로 채워진 상태인지 (직접 고르면 false)
     intervalWeeks: 1, // 1 매주, 2 격주
     untilOn: false, // 끝나는 날 정하기 (기본은 끝나는 날 없이 계속 반복, 2026-12-21)
     until: '', // 반복 끝나는 날 'YYYY-MM-DD'
+    untilAuto: false, // 끝나는 날이 모임 날짜 + 8주로 자동으로 채워진 상태인지
     repeat: null,
     scope: 'one',
     origDate: '',
@@ -158,7 +160,18 @@ export default function ScheduleForm() {
     setPicking(false);
   };
 
-  const onChange = (e) => setForm((f) => ({ ...f, [e.target.name]: e.target.value }));
+  const onChange = (e) => {
+    const { name, value } = e.target;
+    setForm((f) => {
+      const next = { ...f, [name]: value };
+      if (name === 'until') next.untilAuto = false;
+      // '반복'을 누른 뒤 모임 날짜를 바꾸면, 아직 직접 고르지 않은 요일·끝나는 날도 새 날짜에 맞춘다
+      const wd = name === 'date' ? weekdayOf(value) : null;
+      if (wd != null && f.weekdaysAuto) next.weekdays = [wd];
+      if (wd != null && f.untilAuto) next.until = addDays(value, 55);
+      return next;
+    });
+  };
 
   // 한 번만 ↔ 반복. 반복을 처음 켜면 모임 날짜의 요일과 8주 뒤 끝나는 날을 채워 둔다
   const setRepeat = (on) =>
@@ -169,13 +182,16 @@ export default function ScheduleForm() {
         ...f,
         repeatOn: true,
         weekdays: f.weekdays.length ? f.weekdays : wd == null ? [] : [wd],
+        weekdaysAuto: f.weekdays.length ? f.weekdaysAuto : true,
         until: f.until || (f.date ? addDays(f.date, 55) : ''),
+        untilAuto: f.until ? f.untilAuto : true,
       };
     });
 
   const toggleWeekday = (d) =>
     setForm((f) => ({
       ...f,
+      weekdaysAuto: false,
       weekdays: f.weekdays.includes(d) ? f.weekdays.filter((x) => x !== d) : [...f.weekdays, d].sort(),
     }));
 

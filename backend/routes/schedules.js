@@ -30,6 +30,9 @@ const { createScheduleHelpers, RSVP_RESPONSES, SCHEDULE_SELECT, scheduleDto } = 
 const { expandRepeatDates, parseRepeatRule } = require('../lib/repeat');
 const { createRepeatFiller } = require('../lib/repeatFill');
 
+/** 다가오는 일정 목록의 최대 개수. 반복 하나가 60개까지 만들 수 있어 넉넉히 둔다 */
+const UPCOMING_LIMIT = 300;
+
 const DAY_MS = 86400000;
 /** 'YYYY-MM-DD' 에 days 일을 더한다 */
 function addDays(date, days) {
@@ -54,7 +57,8 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth })
   /**
    * GET /api/clubs/:clubId/schedules?scope=upcoming|past  (인증 + 승인된 회원)
    * 200 → { club, my_role, can_manage, schedules: [...] }
-   *  - upcoming(기본): 시작 전 일정, 가까운 순 / past: 지난 일정, 최근 순 (최대 30개)
+   *  - upcoming(기본): 시작 전 일정, 가까운 순 (최대 300개) / past: 지난 일정, 최근 순 (최대 30개)
+   *    반복 일정은 8주치(평일 매일이면 40개)를 미리 만들므로 upcoming 은 넉넉히 준다
    *  - 보여 주기 전에 이 동호회의 반복 일정 중 모자란 날짜(앞으로 8주)를 먼저 채운다 (lib/repeatFill.js)
    */
   router.get('/clubs/:clubId/schedules', authMiddleware, async (req, res) => {
@@ -68,8 +72,8 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth })
        WHERE s.club_id = ? AND s.start_at ${past ? '<' : '>='} LOCALTIMESTAMP(0)
        GROUP BY s.id, v.id, u.id
        ORDER BY s.start_at ${past ? 'DESC' : 'ASC'}
-       LIMIT 30`,
-      [req.user.id, ctx.club.id]
+       LIMIT ${past ? 30 : UPCOMING_LIMIT}`,
+      [req.user.id, req.user.id, ctx.club.id]
     );
 
     return res.json({
@@ -178,7 +182,10 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth })
 
     let ids;
     try {
-      ids = await fillRepeat(repeatId);
+      await fillRepeat(repeatId);
+      // 규칙을 저장한 직후 다른 회원이 일정을 열면 그 요청이 날짜를 먼저 채울 수 있다.
+      // 그래서 '내가 만든 것'이 아니라 이 규칙으로 만들어진 일정을 모두 센다.
+      ids = (await dbAll('SELECT id FROM schedules WHERE repeat_id = ? ORDER BY start_at, id', [repeatId])).map((r) => r.id);
     } catch (err) {
       // 날짜를 못 만들었으면 규칙도 남기지 않는다
       await dbRun('DELETE FROM schedule_repeats WHERE id = ?', [repeatId]).catch(() => {});
@@ -266,6 +273,7 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth })
    * Body: { response: 'attend' | 'absent' | 'maybe', comment? }
    * 처음이면 투표, 이미 했으면 수정(덮어쓰기). 모임 시작·투표 마감 후에는 불가.
    * 정원이 찼으면 '참석'만 막고 불참/미정 변경은 허용. 정원은 회원 참석 + 급구로 확정된 비회원을 합쳐 센다.
+   * 게스트로 신청·확정된 뒤 회원이 된 사람이 투표하면 게스트 신청은 취소되고 투표로 바뀐다(한 사람이 두 자리를 차지하지 않게).
    * 200 → { message, schedule: { ...일정, attendees } }
    */
   router.post('/schedules/:scheduleId/rsvp', authMiddleware, async (req, res) => {
@@ -295,22 +303,39 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth })
     if (schedule.is_started === 1) return res.status(409).json({ error: '이미 시작했거나 지난 일정입니다.' });
     if (schedule.is_deadline_passed === 1) return res.status(409).json({ error: '참석 투표가 마감된 일정입니다.' });
 
-    // 정원 확인과 저장을 한 문장으로 처리해서, 동시에 '참석'이 몰려도 정원을 넘지 않게 한다
-    const { changes } = await dbRun(
-      `INSERT INTO rsvps (schedule_id, user_id, response, comment, updated_at)
+    // 일정 줄을 먼저 잠가서 같은 일정의 투표·게스트 승인을 한 번에 하나씩 처리한다.
+    // (PostgreSQL 은 정원 확인과 저장을 한 문장으로 해도, 동시에 들어온 요청끼리는 서로의 참석을 못 봐서 정원을 넘을 수 있다)
+    const saved = await dbTransaction([
+      { sql: 'SELECT id FROM schedules WHERE id = ? FOR UPDATE', params: [scheduleId], mustChange: true },
+      {
+        sql: `INSERT INTO rsvps (schedule_id, user_id, response, comment, updated_at)
        SELECT ?::int, ?::int, ?, ?, (now() AT TIME ZONE 'UTC')
        WHERE ?::text <> 'attend'
           OR (SELECT capacity FROM schedules WHERE id = ?) IS NULL
           OR (SELECT COUNT(*) FROM rsvps WHERE schedule_id = ? AND response = 'attend' AND user_id <> ?)
-             + (SELECT COUNT(*) FROM schedule_guests WHERE schedule_id = ? AND status = 'approved')
+             + (SELECT COUNT(*) FROM schedule_guests WHERE schedule_id = ? AND status = 'approved' AND user_id <> ?)
              < (SELECT capacity FROM schedules WHERE id = ?)
        ON CONFLICT (schedule_id, user_id) DO UPDATE SET
          response = excluded.response,
          comment = COALESCE(excluded.comment, rsvps.comment),
          updated_at = (now() AT TIME ZONE 'UTC')`,
-      [scheduleId, req.user.id, response, comment, response, scheduleId, scheduleId, req.user.id, scheduleId, scheduleId]
-    );
-    if (changes === 0) {
+        params: [
+          scheduleId, req.user.id, response, comment,
+          response, scheduleId, scheduleId, req.user.id, scheduleId, req.user.id, scheduleId,
+        ],
+        mustChange: true,
+      },
+      {
+        sql: `UPDATE schedule_guests SET status = 'cancelled', updated_at = (now() AT TIME ZONE 'UTC')
+              WHERE schedule_id = ? AND user_id = ? AND status IN ('pending', 'approved')`,
+        params: [scheduleId, req.user.id],
+      },
+    ]).catch((err) => {
+      if (err.code === 'TX_CONFLICT') return { conflictStep: err.step };
+      throw err;
+    });
+    if (saved.conflictStep === 0) return res.status(404).json({ error: '일정을 찾을 수 없습니다.' });
+    if (saved.conflictStep === 1) {
       return res.status(409).json({ error: '참석 정원이 마감되었습니다. 불참 또는 미정으로만 응답할 수 있어요.' });
     }
 

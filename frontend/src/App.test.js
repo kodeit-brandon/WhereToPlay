@@ -774,6 +774,43 @@ describe('동호회 일정 & 참석 투표', () => {
     expect(screen.getByRole('button', { name: /^미정/ })).toBeEnabled();
   });
 
+  test('정원이 찼어도 내 자리가 있으면(게스트로 확정된 뒤 회원이 된 경우) 참석을 누를 수 있다 (2026-12-27)', async () => {
+    mockGets();
+    const base = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url) =>
+      url.endsWith('/api/schedules/5')
+        ? Promise.resolve({ data: { schedule: { ...S5, can_attend: true, attendees: { ...ATTENDEES, maybe: [] } } } })
+        : base(url)
+    );
+    renderApp('/clubs/1');
+    fireEvent.click(await screen.findByRole('button', { name: /평일 새벽 랠리/ }));
+    expect(await screen.findByRole('button', { name: /^참석/ })).toBeEnabled();
+    expect(screen.queryByText('정원이 다 찼어요. 불참·미정으로만 응답할 수 있어요.')).not.toBeInTheDocument();
+  });
+
+  test('다른 일정을 연 뒤 앞 일정의 응답이 늦게 와도 지금 연 일정이 그대로 보인다 (2026-12-27)', async () => {
+    mockGets();
+    const base = axios.get.getMockImplementation();
+    let answerFirst;
+    axios.get.mockImplementation((url) =>
+      url.endsWith('/api/schedules/1')
+        ? new Promise((resolve) => {
+            answerFirst = () => resolve({ data: { schedule: { ...S1, attendees: ATTENDEES } } });
+          })
+        : base(url)
+    );
+    renderApp('/clubs/1');
+    fireEvent.click(await screen.findByRole('button', { name: /토요 정기 운동/ }));
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /평일 새벽 랠리/ }));
+    const sheet = await screen.findByRole('dialog');
+    expect(await within(sheet).findByRole('heading', { name: '평일 새벽 랠리' })).toBeInTheDocument();
+    await act(async () => answerFirst());
+    expect(within(sheet).getByRole('heading', { name: '평일 새벽 랠리' })).toBeInTheDocument();
+    expect(within(sheet).queryByRole('heading', { name: '토요 정기 운동' })).not.toBeInTheDocument();
+  });
+
   test('회장에게는 새 일정 FAB가 보이고, 폼을 제출하면 일정 생성 API를 호출한 뒤 돌아온다', async () => {
     mockGets(true);
     axios.post.mockResolvedValueOnce({ data: { message: '새 일정이 등록되었습니다.', schedule: { id: 9 } } });
@@ -2469,7 +2506,8 @@ describe('마이페이지: 프로필 수정 · 비밀번호 변경 · 다가오�
   });
 
   test('일정이 많으면 3개만 보여주고 전체 보기 화면으로 연결된다', async () => {
-    mySchedules = [1, 2, 3, 4, 5].map((i) => mkSchedule(i, `2099-1${i % 2}-0${i} 10:00:00`));
+    // 서버처럼 날짜 오름차순 (10월 2개, 11월 3개)
+    mySchedules = [1, 2, 3, 4, 5].map((i) => mkSchedule(i, `2099-1${i <= 2 ? 0 : 1}-0${i} 10:00:00`));
     renderApp('/my');
     const list = await screen.findByRole('list', { name: '다가오는 내 일정' });
     expect(within(list).getAllByRole('link')).toHaveLength(3);
@@ -3022,6 +3060,25 @@ describe('동호회 급구 3차: 운영진 화면과 내 일정', () => {
     });
     expect(body).not.toHaveProperty('guest_slots');
     expect(body.rsvp_deadline).toBeUndefined();
+  });
+
+  test('새 일정: 반복을 먼저 고르고 날짜를 바꾸면, 직접 고르기 전까지는 요일이 새 날짜를 따라간다 (2026-12-27)', async () => {
+    mockGets();
+    renderApp('/clubs/1/schedules/new');
+    fireEvent.click(await screen.findByRole('button', { name: '반복' }));
+    fireEvent.change(screen.getByLabelText('모임 날짜 *'), { target: { value: '2099-12-22' } }); // 화요일
+    const days = within(screen.getByRole('group', { name: '반복 요일' }));
+    const picked = () => days.getAllByRole('button', { pressed: true }).map((b) => b.textContent);
+    expect(picked()).toEqual(['화']);
+    fireEvent.click(within(screen.getByRole('group', { name: '끝나는 날' })).getByRole('button', { name: '끝나는 날 정하기' }));
+    expect(screen.getByLabelText('반복 끝나는 날')).toHaveValue('2100-02-15');
+
+    // 요일·끝나는 날을 직접 고른 뒤에는 날짜를 바꿔도 그대로 둔다
+    fireEvent.click(days.getByRole('button', { name: '목' }));
+    fireEvent.change(screen.getByLabelText('반복 끝나는 날'), { target: { value: '2100-01-31' } });
+    fireEvent.change(screen.getByLabelText('모임 날짜 *'), { target: { value: '2099-12-23' } }); // 수요일
+    expect(picked()).toEqual(['화', '목']);
+    expect(screen.getByLabelText('반복 끝나는 날')).toHaveValue('2100-01-31');
   });
 
   test('새 일정: 반복 요일을 모두 빼면 등록을 막고, 한 번만으로 돌아가면 게스트 칸이 다시 보인다', async () => {

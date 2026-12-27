@@ -356,7 +356,7 @@ app.get('/api/me/clubs', authMiddleware, async (req, res) => {
 
 app.use('/api', createSchedulesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth }));
 // 동호회 급구: 비회원 참여 신청·운영진 승인 (routes/scheduleGuests.js)
-app.use('/api', createScheduleGuestsRouter({ dbGet, dbAll, dbRun, clubAuth }));
+app.use('/api', createScheduleGuestsRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth }));
 // 가입 전 문의: 비회원과 운영진의 문의방 (routes/inquiries.js)
 app.use('/api', createInquiriesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth }));
 

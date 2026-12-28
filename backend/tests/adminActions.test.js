@@ -201,3 +201,35 @@ describe('삭제 안전장치', () => {
     expect(all.body.sports.find((s) => s.id === 10)).toMatchObject({ is_active: false });
   });
 });
+
+describe('가져온 체육시설이 많을 때의 관리자 장소 화면', () => {
+  const longName = '내수생활체육공원(체육관,축구장,그라운드골프장,족구장,암벽장,야구장)'; // 실제 공공 데이터의 이름(30자 초과)
+
+  test('이름이 30자를 넘는 가져온 장소도 다른 칸을 고쳐 저장할 수 있다', async () => {
+    const { id } = await dbGet(
+      `INSERT INTO venues (name, sport, address, lat, lng, status, source, source_id)
+       VALUES (?, '축구', '충북 청주시', 36.7, 127.5, 'approved', 'public_facility_open', 'test-long') RETURNING id`,
+      [longName]
+    );
+    // 관리자 수정 화면은 모든 칸을 함께 보낸다
+    const body = { name: longName, sport: '축구', address: '충북 청주시', lat: 36.7, lng: 127.5, phone: '043-000-0000', description: null };
+    const res = await admin(request(app).put(`/api/admin/venues/${id}`)).send(body);
+    expect([res.status, res.body.error]).toEqual([200, undefined]);
+    expect(res.body.venue).toMatchObject({ name: longName, phone: '043-000-0000' });
+    const tooLong = await admin(request(app).put(`/api/admin/venues/${id}`)).send({ name: '가'.repeat(61) });
+    expect(tooLong.status).toBe(400);
+  });
+
+  test('사용자 제보의 장소 이름은 그대로 30자까지다', async () => {
+    const res = await report(USERS.minsu, '가'.repeat(31));
+    expect(res.status).toBe(400);
+  });
+
+  test('검색어(q)는 제보자 닉네임으로도 찾는다', async () => {
+    const reported = await report(USERS.yuna, '제보자 검색 체육관', 37.31, 127.31);
+    expect(reported.status).toBe(201);
+    const { nickname } = await dbGet('SELECT nickname FROM users WHERE id = ?', [USERS.yuna]);
+    const res = await admin(request(app).get(`/api/admin/venues?status=pending&q=${encodeURIComponent(nickname)}`));
+    expect(res.body.venues.map((v) => v.name)).toContain('제보자 검색 체육관');
+  });
+});

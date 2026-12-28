@@ -243,7 +243,8 @@ function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
    * 특정 장소에 속한 동호회 목록 + 모집 상태 + 현재 인원(승인된 멤버 수)
    * 로그인 토큰을 함께 보내면 각 동호회에 대한 내 가입 상태(my_status)도 포함된다.
    * 각 동호회에 활동 지표 activity: { recent_schedule_count, avg_attendance, attendance_rate } (lib/clubActivity.js)
-   * 200 → { venue: { id, name, sport, sports, address, ... }, clubs: [...] }
+   * venue 의 lat·lng 는 화면에서 '내 동네에서 ○km' 를 계산하는 데 쓴다.
+   * 200 → { venue: { id, name, sport, sports, address, lat, lng, ... }, clubs: [...] }
    */
   router.get('/:venueId/clubs', optionalAuth, async (req, res) => {
     const venueId = Number(req.params.venueId);
@@ -252,7 +253,7 @@ function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
     }
 
     const venue = await dbGet(
-      `SELECT v.id, v.name, v.sport, ${VENUE_SPORTS_SQL} AS sports, v.address, v.phone, v.description, v.image_url
+      `SELECT v.id, v.name, v.sport, ${VENUE_SPORTS_SQL} AS sports, v.address, v.lat, v.lng, v.phone, v.description, v.image_url
        FROM venues v WHERE v.id = ? AND v.status = 'approved'`,
       [venueId]
     );

@@ -65,14 +65,16 @@ async function searchPlaces(query, services) {
  * - 지도를 드래그하면 화면 중앙에 마커가 따라오고, 멈추면 그 좌표를 onChange 로 알려준다.
  * - 지도를 터치(클릭)하면 그 지점으로 이동하면서 마커가 꽂힌다.
  * - 좌표가 바뀌면 카카오 Geocoder 로 주소를 찾아 onAddress 로 알려준다.
+ * - initial({ lat, lng }): 이미 고른 위치가 있으면 거기서 시작한다. 주소는 그대로 두고 다시 찾지 않는다.
  * - public/index.html 의 카카오맵 SDK(autoload=false, libraries=services)를 사용한다.
  */
-export default function LocationPicker({ onChange, onAddress, onPlaceSelect, searchable = false, className = '' }) {
+export default function LocationPicker({ onChange, onAddress, onPlaceSelect, initial = null, searchable = false, className = '' }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const servicesRef = useRef({ geocoder: null, places: null });
   // 검색 결과로 이동했을 때는 그 결과의 주소를 그대로 쓰고, 역지오코딩으로 덮어쓰지 않는다
-  const skipGeocodeAt = useRef(null);
+  const skipGeocodeAt = useRef(initial);
+  const startRef = useRef(initial || DEFAULT_CENTER);
   const [status, setStatus] = useState('loading'); // loading | ready | unavailable
   const [locating, setLocating] = useState(false);
 
@@ -100,7 +102,7 @@ export default function LocationPicker({ onChange, onAddress, onPlaceSelect, sea
       clearTimeout(timer);
       if (cancelled || !containerRef.current) return;
       const { maps } = kakao;
-      const center = new maps.LatLng(DEFAULT_CENTER.lat, DEFAULT_CENTER.lng);
+      const center = new maps.LatLng(startRef.current.lat, startRef.current.lng);
       const map = new maps.Map(containerRef.current, { center, level: 3 });
       const marker = new maps.Marker({ position: center, map });
       const geocoder = maps.services?.Geocoder ? new maps.services.Geocoder() : null;
@@ -114,9 +116,10 @@ export default function LocationPicker({ onChange, onAddress, onPlaceSelect, sea
         const lng = round6(c.getLng());
         cb.current.onChange?.({ lat, lng });
 
+        // idle 은 같은 자리에서 여러 번 올 수 있으므로(지도를 처음 그릴 때 등) 자리를 옮기기 전까지는 계속 건너뛴다
         const skip = skipGeocodeAt.current;
-        skipGeocodeAt.current = null;
         if (skip && Math.abs(skip.lat - lat) < 1e-6 && Math.abs(skip.lng - lng) < 1e-6) return;
+        skipGeocodeAt.current = null;
 
         geocoder?.coord2Address(lng, lat, (result, st) => {
           if (st !== maps.services.Status.OK || !result?.[0]) return;

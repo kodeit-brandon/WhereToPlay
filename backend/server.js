@@ -128,8 +128,9 @@ app.post('/api/clubs/:clubId/join', authMiddleware, async (req, res) => {
   try {
     if (existing?.status === 'left') {
       // 탈퇴했던 회원의 재가입 신청: UNIQUE(club_id, user_id) 때문에 기존 행을 되살린다
+      // created_at 은 가입 신청일(가입 대기 목록의 날짜·순서)이라 지금으로 바꾼다
       await dbRun(
-        "UPDATE club_members SET role = 'member', custom_role_id = NULL, status = 'pending', joined_at = NULL WHERE id = ?",
+        "UPDATE club_members SET role = 'member', custom_role_id = NULL, status = 'pending', joined_at = NULL, created_at = (now() AT TIME ZONE 'UTC') WHERE id = ?",
         [existing.id]
       );
     } else {

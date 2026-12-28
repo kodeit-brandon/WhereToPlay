@@ -7,9 +7,9 @@ const url = (path) => `${API_BASE}/api/admin${path}`;
 
 export const fetchAdminStats = async () => (await axios.get(url('/stats'), auth())).data;
 
-/** status: 'pending' | 'approved' | 'rejected' | 'all' → { venues, counts } */
-export const fetchAdminVenues = async (status = 'all') =>
-  (await axios.get(url(`/venues?status=${status}`), auth())).data;
+/** status: 'pending' | 'approved' | 'rejected' | 'all', q: 장소명·주소·제보자 닉네임 → { venues(최대 500곳), counts } */
+export const fetchAdminVenues = async (status = 'all', q = '') =>
+  (await axios.get(url(`/venues?status=${status}${q ? `&q=${encodeURIComponent(q)}` : ''}`), auth())).data;
 
 export const fetchAdminVenue = async (id) => (await axios.get(url(`/venues/${id}`), auth())).data.venue;
 

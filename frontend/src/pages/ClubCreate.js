@@ -54,7 +54,15 @@ function NewVenueForm({ form, onChange, onLocation, onAddress, onPlaceSelect }) 
   const sports = useSports(); // GET /api/sports (활성 종목)
   return (
     <div className="mt-3 bg-white rounded-2xl shadow-card overflow-hidden">
-      <LocationPicker searchable onChange={onLocation} onAddress={onAddress} onPlaceSelect={onPlaceSelect} className="h-64" />
+      {/* 목록 탭에 다녀와도 고른 위치에서 다시 시작한다 */}
+      <LocationPicker
+        searchable
+        initial={form.lat != null ? { lat: form.lat, lng: form.lng } : null}
+        onChange={onLocation}
+        onAddress={onAddress}
+        onPlaceSelect={onPlaceSelect}
+        className="h-64"
+      />
       <div className="p-4 space-y-4">
         <div className="flex items-start gap-2 p-3 rounded-xl bg-brand-50 text-[13px] text-brand-600">
           <MapPin className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />

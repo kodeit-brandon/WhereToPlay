@@ -49,6 +49,8 @@ export default function ClubChat() {
   const socketRef = useRef(null);
   const listRef = useRef(null);
   const inputRef = useRef(null);
+  const messagesRef = useRef(null); // 소켓 콜백에서 지금 목록을 읽기 위해
+  messagesRef.current = messages;
   const scrollMode = useRef('bottom'); // 다음 렌더 후 스크롤 처리: 'bottom' | 'keep' | {prevHeight}
   const myId = user?.id;
 
@@ -85,6 +87,8 @@ export default function ClubChat() {
     let joinedOnce = false;
 
     socket.on('connect', () => {
+      // 다시 입장하기 전까지 마지막으로 받은 메시지 (입장 뒤에 오는 새 메시지와 구분)
+      const lastId = Math.max(0, ...(messagesRef.current || []).map((m) => m.id || 0));
       socket.emit('chat:join', { clubId: Number(clubId) }, (res) => {
         if (!res?.ok) {
           setStatus('offline');
@@ -96,8 +100,12 @@ export default function ClubChat() {
         if (joinedOnce) {
           fetchChatMessages(clubId)
             .then((r) => {
-              scrollMode.current = isNearBottom(listRef.current) ? 'bottom' : 'keep';
-              setMessages((prev) => mergeMany(prev || [], r.messages));
+              // 한 번에 받는 수보다 많이 놓쳤으면 예전 목록과 사이가 빈다. 이어 붙이지 않고 최신부터 다시
+              // 보여 주고, 그 앞은 '이전 대화 더보기'로 이어서 받는다
+              const gap = r.has_more && r.messages[0]?.id > lastId;
+              scrollMode.current = gap || isNearBottom(listRef.current) ? 'bottom' : 'keep';
+              if (gap) setHasMore(true);
+              setMessages((prev) => mergeMany((prev || []).filter((m) => !gap || !m.id || m.id > lastId), r.messages));
             })
             .catch(() => {});
         }

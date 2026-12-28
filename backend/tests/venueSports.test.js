@@ -64,6 +64,19 @@ describe('대표 종목과 연결 표 맞추기 (트리거)', () => {
     await admin(request(app).put('/api/admin/venues/5')).send({ sport: '배드민턴' });
     expect(await sportsOf(5)).toEqual(['배드민턴', '탁구']);
   });
+
+  test('이미 하는 종목 중에서 대표만 바꾸면 예전 대표 종목도 추가 종목으로 남는다', async () => {
+    // 가져온 실내 체육관은 배드민턴(대표) + 농구다. 대표를 농구로 바꿔도 배드민턴 검색에서 빠지면 안 된다
+    const res = await admin(request(app).put('/api/admin/venues/5')).send({ sport: '탁구' });
+    expect(res.status).toBe(200);
+    expect(res.body.venue).toMatchObject({ sport: '탁구', sports: ['탁구', '배드민턴'] });
+    const back = await admin(request(app).put('/api/admin/venues/5')).send({ sport: '배드민턴' });
+    expect(back.body.venue.sports).toEqual(['배드민턴', '탁구']);
+    // sports 를 함께 보내면 보낸 목록을 그대로 따른다
+    const replaced = await admin(request(app).put('/api/admin/venues/5')).send({ sport: '탁구', sports: [] });
+    expect(replaced.body.venue.sports).toEqual(['탁구']);
+    await admin(request(app).put('/api/admin/venues/5')).send({ sport: '배드민턴', sports: ['탁구'] });
+  });
 });
 
 describe('관리자 PUT /api/admin/venues/:id 의 sports', () => {

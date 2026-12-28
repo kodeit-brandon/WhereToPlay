@@ -14,7 +14,7 @@
 const express = require('express');
 const authMiddleware = require('../middleware/authMiddleware');
 const createAdminMiddleware = require('../middleware/adminMiddleware');
-const { VENUE_SPORTS_SQL, MAX_VENUE_SPORTS } = require('../lib/venues');
+const { VENUE_SPORTS_SQL, MAX_VENUE_SPORTS, ADMIN_LIMITS } = require('../lib/venues');
 
 function createAdminRouter({ dbGet, dbAll, dbRun, dbTransaction, parseNewVenue, onClubDeleted = () => {} }) {
   const adminRouter = express.Router();
@@ -79,6 +79,7 @@ function createAdminRouter({ dbGet, dbAll, dbRun, dbTransaction, parseNewVenue, 
 
   /**
    * GET /api/admin/venues?status=pending|approved|rejected|all&q=검색어&limit=
+   * q: 장소명·주소·제보자 닉네임. 한 번에 최대 500곳이라 그보다 많으면 화면이 q 로 찾는다
    * 승인 대기는 오래된 순(먼저 들어온 제보부터 검수), 나머지는 최신 순
    * 200 → { venues: [...], counts: { pending, approved, rejected, all } }
    */
@@ -95,8 +96,8 @@ function createAdminRouter({ dbGet, dbAll, dbRun, dbTransaction, parseNewVenue, 
       params.push(status);
     }
     if (req.query.q) {
-      where.push("(v.name ILIKE ? ESCAPE '\\' OR v.address ILIKE ? ESCAPE '\\')");
-      params.push(likeParam(req.query.q), likeParam(req.query.q));
+      where.push("(v.name ILIKE ? ESCAPE '\\' OR v.address ILIKE ? ESCAPE '\\' OR u.nickname ILIKE ? ESCAPE '\\')");
+      params.push(likeParam(req.query.q), likeParam(req.query.q), likeParam(req.query.q));
     }
     const rows = await dbAll(
       `${ADMIN_VENUE_SELECT}
@@ -134,7 +135,9 @@ function createAdminRouter({ dbGet, dbAll, dbRun, dbTransaction, parseNewVenue, 
   /**
    * PUT /api/admin/venues/:id
    * Body (모두 선택): { name, sport, sports, address, lat, lng, phone, description, status: 'approved'|'rejected'|'pending' }
-   *   sport  = 대표 종목, sports = 이 장소의 모든 종목 목록(보내면 그대로 바꾼다. 대표 종목은 빠져 있어도 항상 포함)
+   *   sport  = 대표 종목. 이미 하는 종목 중 하나로 바꾸면 예전 대표 종목도 추가 종목으로 남고,
+   *            하지 않던 종목으로 바꾸면 예전 대표 종목을 대신한다(잘못 적힌 종목 바로잡기)
+   *   sports = 이 장소의 모든 종목 목록(보내면 그대로 바꾼다. 대표 종목은 빠져 있어도 항상 포함)
    * 200 → { message, venue }
    */
   adminRouter.put('/venues/:id', async (req, res) => {
@@ -156,7 +159,7 @@ function createAdminRouter({ dbGet, dbAll, dbRun, dbTransaction, parseNewVenue, 
         lat: has('lat') ? b.lat : current.lat,
         lng: has('lng') ? b.lng : current.lng,
         description: has('description') ? b.description : current.description,
-      }, { allowInactive: true });
+      }, { allowInactive: true, limits: ADMIN_LIMITS });
       if (parsed.error) return res.status(400).json({ error: parsed.error });
       Object.assign(updates, parsed.data);
     }
@@ -190,6 +193,17 @@ function createAdminRouter({ dbGet, dbAll, dbRun, dbTransaction, parseNewVenue, 
     const steps = [];
     if (keys.length) {
       steps.push({ sql: `UPDATE venues SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, params: [...keys.map((k) => updates[k]), id] });
+    }
+    if (!sportList && updates.sport && updates.sport !== current.sport) {
+      // 트리거는 예전 대표 종목 줄을 지운다. 새 대표가 이미 하는 종목이었으면 대표만 바뀐 것이므로 예전 종목을 다시 넣는다
+      const already = await dbGet('SELECT 1 AS ok FROM venue_sports WHERE venue_id = ? AND sport = ?', [id, updates.sport]);
+      if (already) {
+        steps.push({
+          sql: `INSERT INTO venue_sports (venue_id, sport) SELECT ?::int, name FROM sports WHERE name = ?
+                ON CONFLICT DO NOTHING RETURNING venue_id`,
+          params: [id, current.sport],
+        });
+      }
     }
     if (sportList) {
       steps.push({

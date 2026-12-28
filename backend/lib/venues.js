@@ -21,14 +21,18 @@ const KOREA_BOUNDS = { minLat: 33, maxLat: 39, minLng: 124, maxLng: 132 };
 const VENUE_SPORTS_SQL = `ARRAY(SELECT vs.sport FROM venue_sports vs JOIN sports s ON s.name = vs.sport
                WHERE vs.venue_id = v.id ORDER BY (vs.sport = v.sport) DESC, s.sort_order, s.id)`;
 const MAX_VENUE_SPORTS = 10;
+// 장소 이름·주소 길이. 사용자 제보는 짧게, 관리자는 가져온 공공 데이터(lib/facilityImport.js)의 긴 이름도 저장할 수 있게
+const REPORT_LIMITS = { name: 30, address: 100 };
+const ADMIN_LIMITS = { name: 60, address: 200 };
 
 /** DB 헬퍼(db.js 의 dbGet, dbRun)를 받아 장소 함수들을 만든다. */
 function createVenueHelpers({ dbGet, dbRun }) {
   /**
    * 새 장소 입력값 검증. 반환: { data: { name, sport, address, description, lat, lng } } | { error }
-   * 종목은 sports 테이블의 활성 종목이어야 한다. (관리자 수정은 allowInactive 로 비활성 종목도 허용)
+   * 종목은 sports 테이블의 활성 종목이어야 한다. (관리자 수정은 allowInactive 로 비활성 종목도 허용,
+   * limits 로 이름·주소 길이를 넉넉히)
    */
-  async function parseNewVenue(raw, { allowInactive = false } = {}) {
+  async function parseNewVenue(raw, { allowInactive = false, limits = REPORT_LIMITS } = {}) {
     const b = raw || {};
     const name = String(b.name || '').trim();
     const sport = String(b.sport || '').trim();
@@ -37,7 +41,7 @@ function createVenueHelpers({ dbGet, dbRun }) {
     const lat = Number(b.lat);
     const lng = Number(b.lng);
 
-    if (name.length < 2 || name.length > 30) return { error: '장소 이름은 2~30자로 입력해 주세요.' };
+    if (name.length < 2 || name.length > limits.name) return { error: `장소 이름은 2~${limits.name}자로 입력해 주세요.` };
     const sportRow = sport ? await dbGet('SELECT is_active FROM sports WHERE name = ?', [sport]) : null;
     if (!sportRow || (!allowInactive && sportRow.is_active !== 1)) return { error: '장소의 종목을 선택해 주세요.' };
     if (b.lat === '' || b.lng === '' || b.lat == null || b.lng == null || !Number.isFinite(lat) || !Number.isFinite(lng)) {
@@ -46,7 +50,7 @@ function createVenueHelpers({ dbGet, dbRun }) {
     if (lat < KOREA_BOUNDS.minLat || lat > KOREA_BOUNDS.maxLat || lng < KOREA_BOUNDS.minLng || lng > KOREA_BOUNDS.maxLng) {
       return { error: '국내 위치만 등록할 수 있어요.' };
     }
-    if (!address || address.length > 100) return { error: '주소는 1~100자로 입력해 주세요.' };
+    if (!address || address.length > limits.address) return { error: `주소는 1~${limits.address}자로 입력해 주세요.` };
     if (description && description.length > 200) return { error: '장소 설명은 200자 이내로 입력해 주세요.' };
     // 위경도는 소수점 6자리(약 10cm)까지만 저장
     return { data: { name, sport, address, description, lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) } };
@@ -80,4 +84,4 @@ function createVenueHelpers({ dbGet, dbRun }) {
   return { parseNewVenue, findNearbyVenue, countPendingReports, insertPendingVenue };
 }
 
-module.exports = { MAX_PENDING_REPORTS, MAX_VENUE_SPORTS, KOREA_BOUNDS, VENUE_SPORTS_SQL, createVenueHelpers };
+module.exports = { MAX_PENDING_REPORTS, MAX_VENUE_SPORTS, ADMIN_LIMITS, KOREA_BOUNDS, VENUE_SPORTS_SQL, createVenueHelpers };

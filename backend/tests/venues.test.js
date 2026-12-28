@@ -463,3 +463,11 @@ describe('가까운 순 GET /api/venues?near=', () => {
     }
   });
 });
+
+describe('GET /api/venues/:venueId/clubs 의 장소 좌표', () => {
+  test('장소 화면이 내 동네에서의 거리를 보여 줄 수 있게 위도·경도를 준다', async () => {
+    const res = await request(app).get('/api/venues/1/clubs');
+    const row = await dbGet('SELECT lat, lng FROM venues WHERE id = 1');
+    expect(res.body.venue).toMatchObject({ lat: row.lat, lng: row.lng });
+  });
+});

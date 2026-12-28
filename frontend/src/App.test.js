@@ -984,6 +984,28 @@ describe('동호회 단체 채팅', () => {
     expect(screen.queryByLabelText('메시지 입력')).not.toBeInTheDocument();
   });
 
+  test('끊긴 동안 50개 넘게 쌓였으면 중간이 빠진 채 이어 붙이지 않고, 이전 대화 더보기로 빠짐없이 볼 수 있다', async () => {
+    const socket = await openChat();
+    const later = (from, to) =>
+      Array.from({ length: to - from + 1 }, (_, i) => ({
+        id: from + i, room_id: 1, type: 'text', content: `밀린 메시지 ${from + i}`, created_at: '2026-11-18 09:00:00', sender: { id: 4, nickname: '서연' },
+      }));
+    axios.get.mockImplementation((url) => {
+      if (url.includes('before=31')) return Promise.resolve({ data: { ...HISTORY, messages: [...HISTORY.messages, ...later(4, 30)], has_more: false } });
+      if (url.includes('/api/clubs/1/chat/messages')) return Promise.resolve({ data: { ...HISTORY, messages: later(31, 80), has_more: true } });
+      return Promise.reject(new Error(`unexpected GET ${url}`));
+    });
+    act(() => socket.fire('disconnect'));
+    act(() => socket.fire('connect'));
+    expect(await screen.findByText('밀린 메시지 80')).toBeInTheDocument();
+    // 4~30번이 빠졌다는 표시 없이 3번 바로 다음에 31번이 붙으면 안 된다
+    expect(screen.queryByText('저 참석할게요')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '이전 대화 더보기' }));
+    expect(await screen.findByText('밀린 메시지 4')).toBeInTheDocument();
+    expect(screen.getByText('저 참석할게요')).toBeInTheDocument();
+    expect(screen.getByText('밀린 메시지 30')).toBeInTheDocument();
+  });
+
   test('화면을 나가면 소켓 연결을 끊는다', async () => {
     const socket = await openChat();
     fireEvent.click(screen.getByRole('button', { name: '뒤로가기' }));
@@ -1318,6 +1340,21 @@ describe('동호회 개설 + 장소 직접 등록 (카카오맵)', () => {
     expect(screen.getByLabelText('장소 주소')).toHaveValue('서울 송파구 테스트로 13');
   });
 
+  test('핀을 꽂은 뒤 목록 탭에 다녀와도 고른 위치와 주소가 그대로다', async () => {
+    const { state, LatLng } = installFakeKakao();
+    renderApp('/clubs/new');
+    fireEvent.click(await screen.findByRole('tab', { name: /직접 등록하기/ }));
+    await screen.findByTestId('picked-coords');
+    act(() => state.listeners.click({ latLng: new LatLng(35.1796, 129.0756) })); // 부산
+    fireEvent.change(screen.getByLabelText('장소 주소'), { target: { value: '부산 연제구 중앙대로 1001' } });
+    fireEvent.click(screen.getByRole('tab', { name: /목록에서 고르기/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /직접 등록하기/ }));
+    act(() => state.listeners.idle()); // 실제 지도는 처음 그린 뒤에도 idle 을 한 번 더 보낸다
+    expect(await screen.findByTestId('picked-coords')).toHaveTextContent('위도 35.17960 · 경도 129.07560');
+    expect(state.marker.position.getLat()).toBe(35.1796);
+    expect(screen.getByLabelText('장소 주소')).toHaveValue('부산 연제구 중앙대로 1001');
+  });
+
   test('지도에 핀을 꽂고 장소+동호회 정보를 한 번에 제출하면 new_venue와 함께 개설되고, 상세에 승인 대기 배너가 뜬다', async () => {
     const { state, LatLng } = installFakeKakao();
     axios.post.mockResolvedValueOnce({
@@ -1634,6 +1671,28 @@ describe('최고 관리자 백오피스', () => {
       )
     );
     expect(await within(panel).findByRole('heading', { name: /코드아이티 실내 체육관/ })).toBeInTheDocument();
+  });
+
+  test('장소가 500곳을 넘으면 일부만 보인다고 알려 주고, 검색은 서버에서 전체를 찾는다', async () => {
+    loginAs(ADMIN);
+    mockAdminApi();
+    const base = axios.get.getMockImplementation();
+    const approved = PENDING.map((v) => ({ ...v, status: 'approved' }));
+    const far = { ...approved[0], id: 1400, name: '가덕생활체육공원', address: '부산 강서구' };
+    axios.get.mockImplementation((url, ...rest) => {
+      const counts = { ...COUNTS, approved: 1499 };
+      if (url.includes('/api/admin/venues?status=approved&q=')) return Promise.resolve({ data: { venues: [far], counts } });
+      if (url.includes('/api/admin/venues?status=approved')) return Promise.resolve({ data: { venues: approved, counts } });
+      if (url.endsWith('/api/admin/venues/1400')) return Promise.resolve({ data: { venue: { ...detailOf(far), clubs: [] } } });
+      return base(url, ...rest);
+    });
+    renderApp('/admin/venues?status=approved');
+    const list = await screen.findByRole('list', { name: '장소 목록' });
+    expect(await within(list).findByText(/최근 등록한 2곳만 보여요/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('장소 검색'), { target: { value: '가덕' } });
+    expect(await within(list).findByText('가덕생활체육공원')).toBeInTheDocument();
+    expect(axios.get).toHaveBeenCalledWith(`http://localhost:5001/api/admin/venues?status=approved&q=${encodeURIComponent('가덕')}`, AUTH);
+    expect(within(list).queryByText(/만 보여요/)).not.toBeInTheDocument();
   });
 
   test('동호회가 있는 장소 삭제는 한 번 더 확인한 뒤 force로 삭제한다', async () => {

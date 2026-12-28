@@ -91,6 +91,20 @@ describe('POST /api/clubs/:clubId/join', () => {
     });
   });
 
+  test('탈퇴했다가 다시 신청하면 신청일이 다시 신청한 날이 된다', async () => {
+    // 예전 신청일이 남으면 운영진의 가입 대기 목록에 몇 달 전 날짜로, 먼저 신청한 사람보다 위에 나온다
+    await dbRun(
+      "INSERT INTO club_members (club_id, user_id, role, status, created_at) VALUES (6, ?, 'member', 'left', '2026-01-02 03:04:05')",
+      [USERS.donghyun]
+    );
+    expect((await join(6, USERS.donghyun)).status).toBe(201);
+    const row = await dbGet(
+      "SELECT created_at, (created_at > (now() AT TIME ZONE 'UTC') - INTERVAL '1 hour') AS fresh FROM club_members WHERE club_id = 6 AND user_id = ?",
+      [USERS.donghyun]
+    );
+    expect(row.fresh).toBe(true);
+  });
+
   test('모집 마감된 동호회는 신청할 수 없다 (409)', async () => {
     const res = await join(4, USERS.minsu);
     expect(res.status).toBe(409);

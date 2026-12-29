@@ -64,6 +64,13 @@ export function formatBounds({ swLat, swLng, neLat, neLng }) {
   return [r(swLat), r(swLng), r(neLat), r(neLng)].join(',');
 }
 
+/** { lat, lng } → 'lat,lng' (소수 넷째 자리). API 의 near 파라미터 형식. 좌표가 없으면 빈 문자열 */
+export function formatNear(point) {
+  if (!hasCoords(point)) return '';
+  const r = (n) => Math.round(n * 1e4) / 1e4;
+  return `${r(point.lat)},${r(point.lng)}`;
+}
+
 /* ---------------- 카카오 지역 변환 ---------------- */
 
 const LOAD_TIMEOUT_MS = 8000;

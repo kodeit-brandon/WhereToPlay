@@ -275,4 +275,47 @@ describe('번개 모임 GET /api/meetups', () => {
     const res = await request(app).get('/api/meetups');
     expect(res.body.meetups.find((m) => m.id === id).venue).toMatchObject({ id: 4, name: '반포 한강 농구장' });
   });
+
+  test('near 를 보내면 시작이 늦어도 가까운 모임이 먼저 오고, limit 도 가까운 순으로 자른다', async () => {
+    // 부산에서 먼저 시작하는 모임이 limit 만큼 있어도 서울(반포) 모임이 밀려나지 않아야 한다
+    const busan = (
+      await dbGet(
+        `INSERT INTO venues (name, sport, address, lat, lng, status)
+         VALUES ('부산 테스트 농구장', '농구', '부산 해운대구', 35.1631, 129.1636, 'approved') RETURNING id`
+      )
+    ).id;
+    const early = [];
+    for (let i = 0; i < 3; i += 1) early.push(await insertSchedule(4, { days: 0.1, venueId: busan }));
+    const seoulLate = await insertSchedule(4, { days: 6, venueId: 4 });
+    const seoulSoon = await insertSchedule(4, { days: 5, venueId: 4 });
+    const idsOf = async (qs) => (await request(app).get(`/api/meetups?${qs}`)).body.meetups.map((m) => m.id);
+
+    // near 가 없으면 예전처럼 시작 시각 순
+    expect(await idsOf('limit=3')).toEqual(early);
+
+    // 잠실 기준: 서울 모임이 모두 부산보다 먼저, 같은 장소면 먼저 시작하는 것부터
+    const jamsil = await idsOf('limit=50&near=37.5133,127.1001');
+    expect(jamsil.slice(-3)).toEqual(early);
+    expect(jamsil.indexOf(seoulSoon)).toBeLessThan(jamsil.indexOf(seoulLate));
+    expect(jamsil.indexOf(seoulLate)).toBeLessThan(jamsil.indexOf(early[0]));
+
+    // 해운대 기준: 부산 모임이 먼저
+    expect(await idsOf('limit=3&near=35.16,129.16')).toEqual(early);
+  });
+
+  test('near 는 게스트 모집 목록(guest=1)에도 쓸 수 있다', async () => {
+    const busan = (await dbGet("SELECT id FROM venues WHERE name = '부산 테스트 농구장'")).id;
+    const far = await insertSchedule(4, { days: 0.1, venueId: busan });
+    const close4 = await insertSchedule(4, { days: 5, venueId: 4 });
+    await dbRun('UPDATE schedules SET guest_slots = 2 WHERE id IN (?, ?)', [far, close4]);
+    const res = await request(app).get('/api/meetups?guest=1&limit=1&near=37.5133,127.1001');
+    expect(res.body.meetups.map((m) => m.id)).toEqual([close4]);
+  });
+
+  test('잘못된 near 는 400', async () => {
+    for (const near of ['', '37.5', 'a,b', '91,127', '37.5,181']) {
+      const res = await request(app).get(`/api/meetups?near=${near}`);
+      expect([near, res.status]).toEqual([near, 400]);
+    }
+  });
 });

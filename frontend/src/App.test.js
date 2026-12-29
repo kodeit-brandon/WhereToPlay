@@ -4,7 +4,7 @@ import axios from 'axios';
 import { AppRoutes } from './App';
 import { AuthProvider } from './auth/AuthContext';
 import { resetSportsCache } from './sports/sportsStore';
-import { resetUserLocation } from './location/locationStore';
+import { resetUserLocation, setUserLocation } from './location/locationStore';
 
 jest.mock('axios');
 
@@ -176,7 +176,7 @@ describe('홈 번개 모임 (공개 동호회의 다가오는 일정)', () => {
     renderApp();
     const near = await screen.findByRole('heading', { name: '토요 정기 운동' });
     const far = screen.getByRole('heading', { name: '수요 야간 풋살' });
-    expect(axios.get).toHaveBeenCalledWith('http://localhost:5001/api/meetups?days=7&limit=20');
+    expect(axios.get).toHaveBeenCalledWith('http://localhost:5001/api/meetups?days=7&limit=20&near=37.5133,127.1001');
     // 잠실(가까움)이 성수(멂)보다 먼저
     expect(near.compareDocumentPosition(far) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByText('9/10명')).toBeInTheDocument();
@@ -187,6 +187,26 @@ describe('홈 번개 모임 (공개 동호회의 다가오는 일정)', () => {
     fireEvent.click(near);
     expect(await screen.findByText('잠실 셔틀콕즈')).toBeInTheDocument();
     expect(axios.get).toHaveBeenCalledWith('http://localhost:5001/api/venues/1/clubs', { headers: {} });
+  });
+
+  test('동네를 바꾸면 그 동네에서 가까운 모임을 다시 받는다', async () => {
+    const busan = {
+      ...MEETUPS[0], id: 12, title: '해운대 풋살', lat: 35.1631, lng: 129.1636,
+      venue: { id: 9, name: '해운대 풋살장', address: '부산 해운대구' },
+    };
+    axios.get.mockImplementation((url) => {
+      if (url.includes('/api/meetups')) {
+        return Promise.resolve({ data: { meetups: url.includes('near=35.1631,129.1636') ? [busan] : MEETUPS } });
+      }
+      return Promise.resolve({ data: VENUES });
+    });
+    renderApp();
+    expect(await screen.findByRole('heading', { name: '토요 정기 운동' })).toBeInTheDocument();
+    act(() => {
+      setUserLocation({ label: '해운대구 우동', lat: 35.16312, lng: 129.16358 });
+    });
+    expect(await screen.findByRole('heading', { name: '해운대 풋살' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: '토요 정기 운동' })).not.toBeInTheDocument();
   });
 
   test('예정된 공개 모임이 없으면 안내 문구를 보여준다', async () => {
@@ -266,7 +286,7 @@ describe('동호회 급구: 게스트 모집 목록과 참여 신청 (급구 2�
     await screen.findByRole('heading', { name: '잠실 배드민턴 체육관' });
     fireEvent.click(screen.getByRole('button', { name: '게스트 모집' }));
     expect(await screen.findByText('게스트 모집 중인 일정')).toBeInTheDocument();
-    expect(axios.get).toHaveBeenCalledWith('http://localhost:5001/api/meetups?days=14&limit=50&guest=1');
+    expect(axios.get).toHaveBeenCalledWith('http://localhost:5001/api/meetups?days=14&limit=50&guest=1&near=37.5133,127.1001');
     const open = await screen.findByRole('heading', { name: '수요 풋살 용병' });
     const closed = screen.getByRole('heading', { name: '토요 복식 게스트' });
     // 성수(멂)라도 신청할 수 있는 급구가 잠실(가까움)의 마감된 급구보다 먼저
@@ -278,6 +298,25 @@ describe('동호회 급구: 게스트 모집 목록과 참여 신청 (급구 2�
 
     fireEvent.click(screen.getByRole('button', { name: '전체 보기' }));
     expect(await screen.findByText('내 주변 운동 장소')).toBeInTheDocument();
+  });
+
+  test('게스트 모집 목록도 동네를 바꾸면 다시 받고, 같은 동네에서 다시 열면 받아 둔 목록을 쓴다', async () => {
+    mockGuestApi();
+    renderApp();
+    const guestCalls = () => axios.get.mock.calls.filter(([url]) => url.includes('guest=1')).map(([url]) => url);
+    fireEvent.click(await screen.findByRole('button', { name: '게스트 모집' }));
+    await screen.findByRole('heading', { name: '수요 풋살 용병' });
+    fireEvent.click(screen.getByRole('button', { name: '전체 보기' }));
+    fireEvent.click(screen.getByRole('button', { name: '게스트 모집' }));
+    await screen.findByRole('heading', { name: '수요 풋살 용병' });
+    expect(guestCalls()).toHaveLength(1);
+
+    act(() => {
+      setUserLocation({ label: '해운대구 우동', lat: 35.1631, lng: 129.1636 });
+    });
+    await waitFor(() => expect(guestCalls()).toHaveLength(2));
+    expect(guestCalls()[1]).toContain('near=35.1631,129.1636');
+    expect(await screen.findByRole('heading', { name: '수요 풋살 용병' })).toBeInTheDocument();
   });
 
   test('급구 일정이 없으면 안내 문구를 보여 준다', async () => {

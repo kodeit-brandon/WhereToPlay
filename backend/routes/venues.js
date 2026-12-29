@@ -23,6 +23,7 @@ const { optionalAuth } = authMiddleware;
 const { MAX_PENDING_REPORTS, VENUE_SPORTS_SQL } = require('../lib/venues');
 const { RECRUIT_STATUS_LABEL } = require('../lib/clubs');
 const { loadClubActivity, activityFor } = require('../lib/clubActivity');
+const { NEAR_ERROR, parseNear, distanceKmSql, distanceParams } = require('../lib/geo');
 const { parseClubFilter, findMatchingClubIds } = require('../lib/clubFilter');
 
 const DEFAULT_LIST_LIMIT = 300;
@@ -39,25 +40,6 @@ function parseBounds(raw) {
   if (swLat > neLat || swLng > neLng) return null;
   return { swLat, swLng, neLat, neLng };
 }
-
-/** 'lat,lng' → { lat, lng } | null (위도 -90~90, 경도 -180~180) */
-function parseNear(raw) {
-  if (typeof raw !== 'string') return null;
-  const parts = raw.split(',').map((x) => x.trim());
-  if (parts.length !== 2 || parts.some((x) => x === '')) return null;
-  const [lat, lng] = parts.map(Number);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
-  return { lat, lng };
-}
-
-/*
- * 기준점에서 장소까지의 대략적인 거리(km) SQL 식. 자리표시자 3개: 기준 위도, 기준 경도, 기준 위도.
- * 위도 1도 ≈ 111.32km, 경도 1도 ≈ 111.32km × cos(위도)로 보는 평면 근사다.
- * 국내 수십 km 안에서는 하버사인과 차이가 1% 안팎이라 가까운 순 정렬에는 충분하고, PostGIS 없이 된다.
- */
-const DISTANCE_KM_SQL = `sqrt(power((v.lat - ?::float8) * 111.32, 2)
-                             + power((v.lng - ?::float8) * 111.32 * cos(radians(?::float8)), 2))`;
 
 function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
   const { parseNewVenue, findNearbyVenue, countPendingReports, insertPendingVenue } = venueHelpers;
@@ -107,7 +89,7 @@ function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
     if (req.query.near !== undefined) {
       near = parseNear(req.query.near);
       if (!near) {
-        return res.status(400).json({ error: 'near 는 위도,경도 숫자 2개로 보내 주세요.' });
+        return res.status(400).json({ error: NEAR_ERROR });
       }
       limit = DEFAULT_LIST_LIMIT;
     }
@@ -142,16 +124,15 @@ function createVenuesRouter({ dbGet, dbAll, venueHelpers }) {
     }
 
     // near 가 있으면 거리 칸을 더하고 가까운 순(같으면 id 순), 없으면 예전처럼 id 순
-    const distanceParams = near ? [near.lat, near.lng, near.lat] : [];
     const venues = await dbAll(
       `SELECT v.id, v.name, v.sport, ${VENUE_SPORTS_SQL} AS sports, v.address, v.lat, v.lng, v.phone, v.description, v.image_url,
               (SELECT COUNT(*) FROM clubs c WHERE c.venue_id = v.id${clubIds ? ' AND c.id = ANY(?::int[])' : ''}) AS club_count
-              ${near ? `, ${DISTANCE_KM_SQL} AS distance_km` : ''}
+              ${near ? `, ${distanceKmSql('v.lat', 'v.lng')} AS distance_km` : ''}
        FROM venues v
        WHERE ${where.join(' AND ')}
        ORDER BY ${near ? 'distance_km, v.id' : 'v.id'}
        ${limit ? 'LIMIT ?' : ''}`,
-      [...(clubIds ? [clubIds] : []), ...distanceParams, ...params, ...(limit ? [limit + 1] : [])]
+      [...(clubIds ? [clubIds] : []), ...(near ? distanceParams(near) : []), ...params, ...(limit ? [limit + 1] : [])]
     );
     if (limit && venues.length > limit) {
       venues.length = limit;

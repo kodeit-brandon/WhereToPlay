@@ -29,6 +29,7 @@ const { idParamPlain, optionalInt } = require('../lib/params');
 const { createScheduleHelpers, RSVP_RESPONSES, SCHEDULE_SELECT, scheduleDto } = require('../lib/schedules');
 const { expandRepeatDates, parseRepeatRule } = require('../lib/repeat');
 const { createRepeatFiller } = require('../lib/repeatFill');
+const { NEAR_ERROR, parseNear, distanceKmSql, distanceParams } = require('../lib/geo');
 
 /** 다가오는 일정 목록의 최대 개수. 반복 하나가 60개까지 만들 수 있어 넉넉히 둔다 */
 const UPCOMING_LIMIT = 300;
@@ -562,15 +563,17 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth })
   });
 
   /**
-   * GET /api/meetups?days=7&limit=20[&guest=1]  (로그인 불필요 — 홈 화면 번개 모임 카드·게스트 모집 목록용)
-   * 다가오는 일정, 시작 시각 가까운 순.
+   * GET /api/meetups?days=7&limit=20[&guest=1][&near=37.5133,127.1001]  (로그인 불필요 — 홈 화면 번개 모임 카드·게스트 모집 목록용)
+   * 다가오는 일정. near 를 보내면 그 좌표에서 가까운 순(같은 거리면 시작 시각 순), 없으면 시작 시각 순.
    *   기본:    공개 동호회(is_public=1, 승인된 장소 소속)의 일정
    *   guest=1: 급구 중인 일정(guest_slots 가 있는 일정)만. 운영진이 급구를 켠 일정이므로 비공개 동호회 일정도 넣는다
    *            (2026-12-18 기본값: 비공개 동호회도 급구 안내는 비회원에게 보인다). 인원이 찬 급구도 guest.open=false 로 넣는다.
    *   days:  지금부터 며칠 안의 일정까지 (1~30, 기본 7)
    *   limit: 최대 개수 (1~50, 기본 20)
+   *   near:  기준 위도,경도 (사용자의 동네). 전국 일정이 함께 있어도 limit 로 자르기 전에 가까운 것부터 고르게 한다.
+   *          잘못된 값이면 400
    * 비회원에게도 보이므로 일정 설명·참석자 명단은 내보내지 않는다 (제목·시간·장소·인원만).
-   * 거리순 정렬은 사용자의 동네 좌표를 아는 프론트엔드가 lat/lng 로 한다.
+   * 화면에 보이는 거리는 프론트엔드가 lat/lng 로 계산한다.
    * attend_count 는 회원 참석 + 급구로 확정된 비회원을 합친 참가 인원이다 (정원 계산과 같은 기준).
    * 200 → { meetups: [{ id, title, start_at, end_at, capacity, fee, attend_count, is_closed,
    *                     guest: { slots, approved, open }, sport, lat, lng,
@@ -584,6 +587,11 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth })
     const days = clampInt(req.query.days, 1, 30, 7);
     const limit = clampInt(req.query.limit, 1, 50, 20);
     const guestOnly = req.query.guest === '1' || req.query.guest === 'true';
+    let near = null;
+    if (req.query.near !== undefined) {
+      near = parseNear(req.query.near);
+      if (!near) return res.status(400).json({ error: NEAR_ERROR });
+    }
     // 여러 동호회 일정이 함께 보이므로 모자란 반복 날짜를 먼저 채운다(같은 서버에서 10분에 한 번까지).
     // 게스트 모집 목록은 운영진이 날짜마다 켠 일정만 나오지만 같은 이유로 함께 채운다.
     await fillDueRepeatsThrottled();
@@ -610,9 +618,9 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth })
          AND cv.status = 'approved'
          AND s.start_at >= LOCALTIMESTAMP(0)
          AND s.start_at < LOCALTIMESTAMP(0) + make_interval(days => ?::int)
-       ORDER BY s.start_at ASC, s.id ASC
+       ORDER BY ${near ? `${distanceKmSql('COALESCE(v.lat, cv.lat)', 'COALESCE(v.lng, cv.lng)')} ASC, ` : ''}s.start_at ASC, s.id ASC
        LIMIT ?`,
-      [days, limit]
+      [days, ...(near ? distanceParams(near) : []), limit]
     );
 
     return res.json({

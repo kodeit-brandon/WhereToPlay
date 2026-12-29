@@ -9,7 +9,7 @@ import VenueList from '../components/VenueList';
 import GuestScheduleList from '../components/GuestScheduleList';
 import BottomNav from '../components/BottomNav';
 import { useUserLocation } from '../location/locationStore';
-import { boundsAround, withDistance } from '../location/geo';
+import { boundsAround, formatNear, withDistance } from '../location/geo';
 import { fetchMeetups } from '../api/meetups';
 import { toMeetupCard } from '../utils/meetups';
 import { venueSports } from '../utils/venues';
@@ -23,6 +23,10 @@ const GUEST_LIMIT = 50;
 const NEARBY_RADIUS_KM = 15;
 
 export default function Home() {
+  // 설정한 동네. 장소·번개 모임·게스트 모집 모두 이 동네에서 가까운 것을 받고, 동네를 바꾸면 다시 받는다
+  const userLocation = useUserLocation();
+  const near = formatNear(userLocation);
+
   const [venues, setVenues] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -34,7 +38,9 @@ export default function Home() {
 
   useEffect(() => {
     let cancelled = false;
-    fetchMeetups()
+    setMeetupsLoading(true);
+    setMeetupsError(false);
+    fetchMeetups({ near })
       .then((list) => {
         if (!cancelled) setRawMeetups(list);
       })
@@ -48,10 +54,9 @@ export default function Home() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [near]);
 
   // 설정한 동네 기준 가까운 순 (각 장소에 distance(km)가 붙는다)
-  const userLocation = useUserLocation();
   const nearbyBounds = useMemo(() => boundsAround(userLocation, NEARBY_RADIUS_KM), [userLocation]);
 
   useEffect(() => {
@@ -82,17 +87,18 @@ export default function Home() {
     [rawMeetups, userLocation]
   );
 
-  // '게스트 모집' = 동호회가 급구 중인 일정 (GET /api/meetups?guest=1). 처음 누를 때 한 번 받는다.
-  const [rawGuests, setRawGuests] = useState(null);
+  // '게스트 모집' = 동호회가 급구 중인 일정 (GET /api/meetups?guest=1). 처음 누를 때 받고, 동네가 바뀌면 다시 받는다.
+  const [guests, setGuests] = useState({ near: null, list: [] }); // near: 이 목록을 받은 기준 동네
+  const guestsReady = guests.near === near;
   const [guestsError, setGuestsError] = useState(null);
   const guestSelected = category === 'guest';
   useEffect(() => {
-    if (!guestSelected || rawGuests !== null) return undefined;
+    if (!guestSelected || guestsReady) return undefined;
     let cancelled = false;
     setGuestsError(null);
-    fetchMeetups({ days: GUEST_DAYS, limit: GUEST_LIMIT, guest: true })
+    fetchMeetups({ days: GUEST_DAYS, limit: GUEST_LIMIT, guest: true, near })
       .then((list) => {
-        if (!cancelled) setRawGuests(list);
+        if (!cancelled) setGuests({ near, list });
       })
       .catch((err) => {
         console.error(err);
@@ -101,12 +107,12 @@ export default function Home() {
     return () => {
       cancelled = true;
     };
-  }, [guestSelected, rawGuests]);
+  }, [guestSelected, guestsReady, near]);
   // 신청할 수 있는 급구를 먼저, 그 안에서 가까운 순
   const guestCards = useMemo(() => {
-    const cards = withDistance(rawGuests || [], userLocation).map((m) => toMeetupCard(m));
+    const cards = withDistance(guests.list, userLocation).map((m) => toMeetupCard(m));
     return [...cards.filter((c) => c.guestStatus !== '마감'), ...cards.filter((c) => c.guestStatus === '마감')];
-  }, [rawGuests, userLocation]);
+  }, [guests, userLocation]);
 
   // 카테고리 선택에 따라 장소 리스트 필터링
   // 카테고리 = 고정 메뉴 + DB 종목 (GET /api/sports)
@@ -137,8 +143,8 @@ export default function Home() {
         {guestSelected ? (
           <GuestScheduleList
             cards={guestCards}
-            loading={rawGuests === null && !guestsError}
-            error={guestsError}
+            loading={!guestsReady && !guestsError}
+            error={guestsReady ? null : guestsError}
             subtitle={`${userLocation.label} 기준 가까운 순 · 동호회에 가입하지 않아도 참여 신청할 수 있어요`}
             onReset={() => setCategory(null)}
           />

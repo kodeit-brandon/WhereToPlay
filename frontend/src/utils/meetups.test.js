@@ -1,4 +1,4 @@
-import { meetupStatus, meetupTimeLabel, toMeetupCard } from './meetups';
+import { guestStatus, meetupStatus, meetupTimeLabel, toMeetupCard } from './meetups';
 
 const NOW = new Date(2026, 11, 7, 22, 0); // 2026-12-07 (월) 22:00
 
@@ -46,4 +46,23 @@ test('toMeetupCard: 카드는 동호회 기본 장소로 연결하고 종목별 
     status: '모집중', joined: 1, capacity: 6, distance: 1.2, gradient: 'from-lime-500 to-lime-700',
   });
   expect(toMeetupCard({ id: 1, sport: '스쿼시', attend_count: 0 }, NOW).gradient).toBe('from-brand-400 to-brand-600');
+});
+
+describe('급구 카드 (2026-12-19 급구 2차)', () => {
+  const base = { id: 7, title: '급구', start_at: '2026-12-08 19:00:00', capacity: 10, attend_count: 4, is_closed: false, club_venue_id: 4 };
+
+  test('guestStatus: 급구가 아니면 null, 못 받으면 마감, 남은 자리 20% 이하(최소 1)면 마감임박', () => {
+    expect(guestStatus(base)).toBeNull();
+    expect(guestStatus({ ...base, guest: { slots: null, approved: 0, open: false } })).toBeNull();
+    expect(guestStatus({ ...base, guest: { slots: 3, approved: 0, open: true } })).toBe('모집중');
+    expect(guestStatus({ ...base, guest: { slots: 3, approved: 2, open: true } })).toBe('마감임박');
+    expect(guestStatus({ ...base, guest: { slots: 3, approved: 1, open: false } })).toBe('마감');
+  });
+
+  test('toMeetupCard: 급구 일정은 급구 안내 화면으로, 아니면 장소 화면으로 연결한다', () => {
+    const guest = toMeetupCard({ ...base, guest: { slots: 4, approved: 1, open: true } }, NOW);
+    expect(guest).toMatchObject({ isGuest: true, link: '/schedules/7/guest', guestSlots: 4, guestLeft: 3, guestStatus: '모집중' });
+    const plain = toMeetupCard(base, NOW);
+    expect(plain).toMatchObject({ isGuest: false, link: '/venues/4', guestLeft: null, guestStatus: null });
+  });
 });

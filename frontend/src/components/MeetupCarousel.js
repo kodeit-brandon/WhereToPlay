@@ -13,7 +13,7 @@ const STATUS_STYLE = {
 function MeetupCard({ meetup }) {
   return (
     <li className="snap-start shrink-0 w-44 bg-white rounded-2xl shadow-card overflow-hidden">
-      <Link to={`/venues/${meetup.venueId}`} className="block active:scale-[0.98] transition">
+      <Link to={meetup.link || `/venues/${meetup.venueId}`} className="block active:scale-[0.98] transition">
         {/* 카드 이미지 영역 */}
         <div
           className={`relative h-28 bg-gradient-to-br ${meetup.gradient} flex items-center justify-center`}
@@ -24,6 +24,11 @@ function MeetupCard({ meetup }) {
           >
             {meetup.status}
           </span>
+          {meetup.isGuest && (
+            <span className="absolute top-2 right-2 text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-400 text-gray-900">
+              게스트 필요
+            </span>
+          )}
           <span className="absolute bottom-2 right-2 text-[11px] font-medium text-white bg-black/30 rounded-full px-2 py-0.5">
             {meetup.capacity != null ? `${meetup.joined}/${meetup.capacity}명` : `${meetup.joined}명 참석`}
           </span>

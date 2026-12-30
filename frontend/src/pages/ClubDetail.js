@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CalendarDays, CalendarX2, Lock, MessageCircle, Plus, Settings } from 'lucide-react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
@@ -6,7 +6,7 @@ import BottomSheet from '../components/BottomSheet';
 import ScheduleCard from '../components/ScheduleCard';
 import ScheduleSheet from '../components/ScheduleSheet';
 import { VenuePendingBanner } from '../components/VenuePendingNotice';
-import { deleteSchedule, fetchClubSchedules, fetchSchedule, voteSchedule } from '../api/schedules';
+import { deleteSchedule, fetchClubSchedules, fetchSchedule, stopRepeat, voteSchedule } from '../api/schedules';
 import { leaveClub } from '../api/clubs';
 import { errorMessage } from '../api/auth';
 import { useAuth } from '../auth/AuthContext';
@@ -31,6 +31,12 @@ export default function ClubDetail() {
   const [detail, setDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [voting, setVoting] = useState(false);
+  // 지금 열린 일정. 늦게 온 다른 일정의 응답이 열린 창의 내용을 바꾸지 않게 비교한다
+  const openIdRef = useRef(null);
+  openIdRef.current = openId;
+  const showDetail = (s) => {
+    if (openIdRef.current === s.id) setDetail(s);
+  };
 
   // 일정 등록 후 넘어온 토스트 메시지는 한 번만 보여주고 history state에서 지운다
   useEffect(() => {
@@ -72,17 +78,22 @@ export default function ClubDetail() {
   }, [toast]);
 
   const openSheet = (schedule) => {
-    setOpenId(schedule.id);
+    const { id } = schedule;
+    openIdRef.current = id;
+    setOpenId(id);
     setDetail(null);
     setDetailLoading(true);
-    fetchSchedule(schedule.id)
-      .then(setDetail)
+    fetchSchedule(id)
+      .then(showDetail)
       .catch((err) => {
+        if (openIdRef.current !== id) return;
         setOpenId(null);
         const msg = handleError(err, '일정 정보를 불러오지 못했어요.');
         if (msg) window.alert(msg);
       })
-      .finally(() => setDetailLoading(false));
+      .finally(() => {
+        if (openIdRef.current === id) setDetailLoading(false);
+      });
   };
   const closeSheet = useCallback(() => setOpenId(null), []);
 
@@ -93,10 +104,11 @@ export default function ClubDetail() {
     }));
 
   const onVote = async (response) => {
+    const id = openId;
     setVoting(true);
     try {
-      const res = await voteSchedule(openId, response);
-      setDetail(res.schedule);
+      const res = await voteSchedule(id, response);
+      showDetail(res.schedule);
       replaceInList(res.schedule);
       setToast(res.message);
     } catch (err) {
@@ -104,9 +116,9 @@ export default function ClubDetail() {
       if (msg) window.alert(msg);
       // 정원 마감 등으로 실패했으면 최신 상태로 갱신
       if (err?.response?.status === 409) {
-        fetchSchedule(openId)
+        fetchSchedule(id)
           .then((s) => {
-            setDetail(s);
+            showDetail(s);
             replaceInList(s);
           })
           .catch(() => {});
@@ -114,6 +126,17 @@ export default function ClubDetail() {
     } finally {
       setVoting(false);
     }
+  };
+
+  // 운영진이 급구 신청을 승인·거절하면 확정 인원·정원 마감이 바뀌므로 일정 상세를 다시 받는다
+  const onGuestChanged = (message) => {
+    if (message) setToast(message);
+    fetchSchedule(openId)
+      .then((s) => {
+        showDetail(s);
+        replaceInList(s);
+      })
+      .catch(() => {});
   };
 
   // 회장·일정 관리 운영진: 일정 수정 → 기존 값이 채워진 폼으로
@@ -131,6 +154,26 @@ export default function ClubDetail() {
       setToast(res.message);
     } catch (err) {
       const msg = handleError(err, '일정을 삭제하지 못했어요.');
+      if (msg) window.alert(msg);
+    }
+  };
+
+  // 회장·일정 관리 운영진: 반복 그만하기 → 손대지 않은 앞날짜는 지워지므로 목록을 다시 받는다
+  const onStopRepeat = async (s) => {
+    if (
+      !window.confirm(
+        "이 반복을 그만할까요?\n앞으로의 날짜 중 아무도 응답하지 않은 일정은 지워져요. 참석 투표·게스트가 있거나 따로 고친 날짜는 남아요."
+      )
+    )
+      return;
+    try {
+      const res = await stopRepeat(s.repeat.id);
+      setOpenId(null);
+      setToast(res.message);
+      const fresh = await fetchClubSchedules(clubId, scope);
+      setData(fresh);
+    } catch (err) {
+      const msg = handleError(err, '반복을 그만하지 못했어요.');
       if (msg) window.alert(msg);
     }
   };
@@ -306,6 +349,9 @@ export default function ClubDetail() {
             onVote={onVote}
             onEdit={onEditSchedule}
             onDelete={onDeleteSchedule}
+            onStopRepeat={onStopRepeat}
+            onGuestChanged={onGuestChanged}
+            onAuthError={logout}
           />
         </BottomSheet>
 

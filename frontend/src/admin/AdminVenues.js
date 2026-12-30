@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ExternalLink, Footprints, Globe } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { AdminPageHeader, VenueStatusBadge, formatAdminDate } from './AdminLayout';
@@ -15,6 +15,8 @@ const TABS = [
   ['rejected', '반려됨'],
   ['all', '전체'],
 ];
+
+const SEARCH_DELAY_MS = 300;
 
 const input =
   'w-full px-3 py-2 rounded-lg border border-gray-200 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20';
@@ -67,7 +69,7 @@ function EditForm({ venue, onCancel, onSaved }) {
   return (
     <form onSubmit={save} className="space-y-3" aria-label="장소 정보 수정">
       <div className="grid grid-cols-2 gap-3">
-        {field('name', '장소 이름', { maxLength: 30 })}
+        {field('name', '장소 이름', { maxLength: 60 })}
         <label className="block">
           <span className="block mb-1 text-xs font-bold text-gray-500">종목</span>
           <select name="sport" value={f.sport} onChange={set} className={input}>
@@ -80,7 +82,7 @@ function EditForm({ venue, onCancel, onSaved }) {
           </select>
         </label>
       </div>
-      {field('address', '주소', { maxLength: 100 })}
+      {field('address', '주소', { maxLength: 200 })}
       <div className="grid grid-cols-3 gap-3">
         {field('lat', '위도', { inputMode: 'decimal' })}
         {field('lng', '경도', { inputMode: 'decimal' })}
@@ -278,18 +280,31 @@ export default function AdminVenues() {
   const [params, setParams] = useSearchParams();
   const status = TABS.some(([k]) => k === params.get('status')) ? params.get('status') : 'pending';
   const selectedId = Number(params.get('id')) || null;
-  const [data, setData] = useState(null); // { venues, counts }
+  const [data, setData] = useState(null); // { venues, counts, cut(이 탭의 장소가 받은 것보다 많은지) }
   const [q, setQ] = useState('');
+  const [query, setQuery] = useState(''); // 서버에 보낸 검색어 (입력이 잠깐 멈추면 q 를 따라간다)
   const [toast, setToast] = useState('');
+  const reqSeq = useRef(0);
+
+  // 서버는 한 번에 500곳까지만 준다. 받은 목록에서만 찾으면 나머지 장소는 찾을 수 없으므로 서버에서 검색한다
+  useEffect(() => {
+    const t = setTimeout(() => setQuery(q.trim()), SEARCH_DELAY_MS);
+    return () => clearTimeout(t);
+  }, [q]);
 
   const load = useCallback(() => {
-    fetchAdminVenues(status)
-      .then(setData)
-      .catch((err) => setData({ venues: [], counts: null, error: errorMessage(err, '목록을 불러오지 못했어요.') }));
-  }, [status]);
+    const seq = ++reqSeq.current;
+    const apply = (next) => seq === reqSeq.current && setData(next); // 늦게 온 이전 응답은 무시
+    fetchAdminVenues(status, query)
+      .then((r) => apply({ ...r, cut: !query && r.venues.length < r.counts[status] }))
+      .catch((err) => apply({ venues: [], counts: null, error: errorMessage(err, '목록을 불러오지 못했어요.') }));
+  }, [status, query]);
 
   useEffect(() => {
     setData(null);
+  }, [status]);
+
+  useEffect(() => {
     load();
   }, [load]);
 
@@ -418,6 +433,11 @@ export default function AdminVenues() {
               </button>
             </li>
           ))}
+          {data?.cut && !q.trim() && shown.length > 0 && (
+            <li className="p-4 text-center text-xs text-gray-500">
+              {status === 'pending' ? '먼저 들어온' : '최근 등록한'} {data.venues.length}곳만 보여요. 다른 장소는 검색해서 찾아 주세요.
+            </li>
+          )}
         </ul>
 
         {/* 우측 상세 패널 */}

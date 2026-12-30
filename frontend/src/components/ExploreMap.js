@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { List, LocateFixed, Loader2, MapPinOff } from 'lucide-react';
 import { sportIconMarkup, sportTone } from './SportIcon';
+import { formatBounds } from '../location/geo';
 
 const DEFAULT_CENTER = { lat: 37.5133, lng: 127.1001 }; // 잠실
 const NEIGHBORHOOD_LEVEL = 6; // 설정한 동네 중심으로 볼 때의 확대 수준
@@ -16,9 +17,11 @@ const PIN_ACTIVE = 'bg-brand-500 text-white border-brand-500 scale-110';
 /**
  * 탐색용 카카오맵: 장소를 이모지 핀(CustomOverlay)으로 표시
  * - center(설정한 동네 좌표)를 중심으로 시작하고, 동네를 바꾸면 그쪽으로 이동한다
- * - venues 가 바뀌면 핀을 다시 그린다. fitToVenues(검색·종목 필터 중)면 결과가 모두 보이도록 범위를 맞추고,
+ * - venues 가 바뀌면 핀을 다시 그린다. fitToVenues(검색 중)면 결과가 모두 보이도록 범위를 맞추고,
  *   아니면 동네 중심을 유지한다
  * - 핀 클릭 → onSelect(venueId), 빈 곳 클릭 → onSelect(null)
+ * - 지도를 옮기거나 확대·축소해서 멈추면(idle) onBoundsChange('swLat,swLng,neLat,neLng') 를 부른다.
+ *   화면은 이 영역의 장소만 서버에서 받아 온다 (전국 데이터를 한 번에 받지 않기 위해)
  * - 현재 위치 버튼(원형): Geolocation 으로 현재 위치로 이동 + 파란 점 표시.
  *   locateBottom(px) 으로 지도 하단에서의 위치를 정한다 (바텀시트 바로 위). null 이면 숨김.
  */
@@ -30,6 +33,7 @@ export default function ExploreMap({
   center = DEFAULT_CENTER,
   fitToVenues = true,
   locateBottom = 16,
+  onBoundsChange,
   className = '',
 }) {
   const containerRef = useRef(null);
@@ -43,6 +47,8 @@ export default function ExploreMap({
   const { lat: centerLat, lng: centerLng } = center;
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
+  const onBoundsChangeRef = useRef(onBoundsChange);
+  onBoundsChangeRef.current = onBoundsChange;
   const [status, setStatus] = useState('loading'); // loading | ready | unavailable
   const [locating, setLocating] = useState(false);
 
@@ -64,6 +70,18 @@ export default function ExploreMap({
         level: NEIGHBORHOOD_LEVEL,
       });
       kakao.maps.event.addListener(map, 'click', () => onSelectRef.current(null));
+      let lastBounds = '';
+      const reportBounds = () => {
+        const b = map.getBounds?.();
+        if (!b || !onBoundsChangeRef.current) return;
+        const sw = b.getSouthWest();
+        const ne = b.getNorthEast();
+        const next = formatBounds({ swLat: sw.getLat(), swLng: sw.getLng(), neLat: ne.getLat(), neLng: ne.getLng() });
+        if (next === lastBounds) return; // 같은 영역이면 다시 부르지 않는다
+        lastBounds = next;
+        onBoundsChangeRef.current(next);
+      };
+      kakao.maps.event.addListener(map, 'idle', reportBounds);
       mapRef.current = map;
       setStatus('ready');
     });

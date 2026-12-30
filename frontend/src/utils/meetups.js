@@ -34,11 +34,35 @@ export function meetupStatus(m) {
   return '모집중';
 }
 
-/** API 응답(+ withDistance 로 붙인 distance) → MeetupCarousel 카드 데이터 */
+/**
+ * 급구(비회원 모집) 상태: 마감(신청을 못 받음) / 마감임박(남은 급구 자리 20% 이하, 최소 1자리) / 모집중
+ * 급구 일정이 아니면 null
+ */
+export function guestStatus(m) {
+  const g = m.guest;
+  if (!g || g.slots == null) return null;
+  if (!g.open) return '마감';
+  const left = g.slots - (g.approved ?? 0);
+  if (left <= 0) return '마감';
+  if (left <= Math.max(1, Math.ceil(g.slots * 0.2))) return '마감임박';
+  return '모집중';
+}
+
+/**
+ * API 응답(+ withDistance 로 붙인 distance) → MeetupCarousel·급구 목록 카드 데이터
+ * 급구 일정은 급구 안내 화면(/schedules/:id/guest)으로, 아니면 동호회 기본 장소 화면으로 연결한다.
+ */
 export function toMeetupCard(m, now = new Date()) {
+  const gStatus = guestStatus(m);
+  const isGuest = gStatus !== null;
   return {
     id: m.id,
     venueId: m.club_venue_id,
+    link: isGuest ? `/schedules/${m.id}/guest` : `/venues/${m.club_venue_id}`,
+    isGuest,
+    guestSlots: isGuest ? m.guest.slots : null,
+    guestLeft: isGuest ? Math.max(0, m.guest.slots - (m.guest.approved ?? 0)) : null,
+    guestStatus: gStatus,
     title: m.title,
     clubName: m.club?.name,
     sport: m.sport,

@@ -12,7 +12,12 @@ import ClubManage from './pages/ClubManage';
 import ClubDetail from './pages/ClubDetail';
 import ScheduleForm from './pages/ScheduleForm';
 import ClubChat from './pages/ClubChat';
+import ClubInquiry from './pages/ClubInquiry';
+import ClubInquiries from './pages/ClubInquiries';
+import InquiryReply from './pages/InquiryReply';
+import MyInquiries from './pages/MyInquiries';
 import ClubCreate from './pages/ClubCreate';
+import GuestApply from './pages/GuestApply';
 import RequireAuth from './components/RequireAuth';
 import RequireAdmin from './components/RequireAdmin';
 import AdminLayout from './admin/AdminLayout';
@@ -37,6 +42,14 @@ export function AppRoutes() {
         element={
           <RequireAuth>
             <MySchedules />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/my/inquiries"
+        element={
+          <RequireAuth>
+            <MyInquiries />
           </RequireAuth>
         }
       />
@@ -85,6 +98,38 @@ export function AppRoutes() {
         element={
           <RequireAuth>
             <ClubChat />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/clubs/:clubId/inquiry"
+        element={
+          <RequireAuth>
+            <ClubInquiry />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/clubs/:clubId/inquiries"
+        element={
+          <RequireAuth>
+            <ClubInquiries />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/inquiries/:inquiryId"
+        element={
+          <RequireAuth>
+            <InquiryReply />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/schedules/:scheduleId/guest"
+        element={
+          <RequireAuth>
+            <GuestApply />
           </RequireAuth>
         }
       />

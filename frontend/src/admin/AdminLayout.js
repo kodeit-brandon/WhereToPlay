@@ -129,7 +129,7 @@ export function VenueStatusBadge({ status }) {
   return <span className={`inline-block text-xs font-semibold px-2 py-0.5 rounded-md ${meta.className}`}>{meta.label}</span>;
 }
 
-/** SQLite UTC 문자열 → 'YYYY. M. D.' */
+/** DB의 UTC 문자열 → 'YYYY. M. D.' */
 export function formatAdminDate(value, withTime = false) {
   if (!value) return '-';
   const d = new Date(`${value.replace(' ', 'T')}Z`);

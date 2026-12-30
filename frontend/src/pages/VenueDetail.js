@@ -10,6 +10,7 @@ import { ChevronLeftIcon, PhoneIcon, PinIcon } from '../components/Icons';
 import SportIcon, { SportBadge } from '../components/SportIcon';
 import { useUserLocation } from '../location/locationStore';
 import { distanceKm, formatDistance } from '../location/geo';
+import { venueSports } from '../utils/venues';
 
 const FILTERS = [
   { key: 'all', label: '전체' },
@@ -50,7 +51,11 @@ function VenueInfo({ venue, clubs }) {
 
       {/* 정보 카드 (이미지에 살짝 겹치게) */}
       <div className="-mt-8 mx-4 relative bg-white rounded-2xl shadow-card px-5 py-4 text-center">
-        <SportBadge sport={venue.sport} />
+        <div className="flex flex-wrap justify-center gap-1">
+          {venueSports(venue).map((name) => (
+            <SportBadge key={name} sport={name} />
+          ))}
+        </div>
         <h2 className="mt-1.5 text-xl font-bold text-gray-900">{venue.name}</h2>
         {venue.description && <p className="mt-1 text-sm text-gray-500">{venue.description}</p>}
         <div className="mt-3 pt-3 border-t border-gray-100 flex justify-center gap-8 text-sm">
@@ -107,9 +112,8 @@ export default function VenueDetail() {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [filter, setFilter] = useState('all');
-  const [toast, setToast] = useState(null);
   const [joiningId, setJoiningId] = useState(null);
-  const [modal, setModal] = useState(null); // 'login' | { type: 'success' | 'fail', ... }
+  const [modal, setModal] = useState(null); // { type: 'login', message?, from? } | { type: 'success' | 'fail', ... }
 
   // 로그인 상태가 바뀌면(토큰 변경) 내 가입 상태까지 포함해서 다시 불러온다
   useEffect(() => {
@@ -139,12 +143,6 @@ export default function VenueDetail() {
     document.getElementById(`club-${highlightClubId}`)?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
   }, [highlightClubId, data]);
 
-  useEffect(() => {
-    if (!toast) return undefined;
-    const t = setTimeout(() => setToast(null), 2200);
-    return () => clearTimeout(t);
-  }, [toast]);
-
   const clubs = useMemo(() => {
     const list = data?.clubs || [];
     if (filter === 'open') return list.filter((c) => c.recruit_status !== 'closed');
@@ -155,16 +153,21 @@ export default function VenueDetail() {
   // 메인에서 들어온 게 아니라 주소로 바로 열었으면 뒤로가기 대신 홈으로
   const goBack = () => (window.history.state?.idx > 0 ? navigate(-1) : navigate('/'));
 
-  // 모집 마감된 동호회의 '문의하기'는 아직 기능이 없어서 안내만 띄운다
-  const handleContact = (club) => setToast(`'${club.name}' 문의 기능은 곧 열려요!`);
+  // 가입 전 문의: 운영진과의 대화 화면으로 간다. 비로그인이면 로그인한 뒤 바로 그 화면이 열린다
+  const handleContact = (club) => {
+    const to = `/clubs/${club.id}/inquiry`;
+    if (isLoggedIn) navigate(to, { state: { clubName: club.name } });
+    else setModal({ type: 'login', message: '로그인하고 운영진에게 궁금한 점을 물어보세요!', from: to });
+  };
 
   const setMyStatus = (clubId, status) =>
     setData((d) => ({ ...d, clubs: d.clubs.map((c) => (c.id === clubId ? { ...c, my_status: status } : c)) }));
 
   const goLogin = () => {
+    const from = modal?.from || location.pathname;
     setModal(null);
-    // 로그인 후 이 화면으로 돌아오도록 현재 위치를 넘긴다
-    navigate('/login', { state: { from: location.pathname } });
+    // 로그인 후 이 화면(문의하기를 눌렀으면 문의 화면)으로 오도록 위치를 넘긴다
+    navigate('/login', { state: { from } });
   };
 
   const handleJoin = async (club) => {
@@ -202,7 +205,7 @@ export default function VenueDetail() {
       ? {
           icon: LockKeyhole,
           title: '로그인이 필요한 기능입니다.',
-          message: '로그인하고 동호회에 가입 신청해 보세요!',
+          message: modal.message || '로그인하고 동호회에 가입 신청해 보세요!',
           onClose: closeModal,
           actions: [
             { label: '다음에 할게요', variant: 'secondary', onClick: closeModal },
@@ -298,17 +301,6 @@ export default function VenueDetail() {
         )}
 
         <Modal open={Boolean(modalProps)} {...modalProps} />
-
-        {/* 토스트 */}
-        {toast && (
-          <div
-            role="status"
-            className="fixed bottom-8 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-2rem)] max-w-[448px]
-                       px-4 py-3 rounded-xl bg-gray-900/90 text-white text-sm text-center shadow-lg"
-          >
-            {toast}
-          </div>
-        )}
       </div>
     </div>
   );

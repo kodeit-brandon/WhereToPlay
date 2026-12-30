@@ -14,6 +14,7 @@ import ScheduleForm from './pages/ScheduleForm';
 import ClubChat from './pages/ClubChat';
 import ClubInquiry from './pages/ClubInquiry';
 import ClubInquiries from './pages/ClubInquiries';
+import ClubAttendance from './pages/ClubAttendance';
 import InquiryReply from './pages/InquiryReply';
 import MyInquiries from './pages/MyInquiries';
 import ClubCreate from './pages/ClubCreate';
@@ -114,6 +115,14 @@ export function AppRoutes() {
         element={
           <RequireAuth>
             <ClubInquiries />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/clubs/:clubId/attendance"
+        element={
+          <RequireAuth>
+            <ClubAttendance />
           </RequireAuth>
         }
       />

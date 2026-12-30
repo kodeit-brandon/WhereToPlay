@@ -16,6 +16,7 @@ const { createSignToken } = require('./lib/users');
 const { createVenueHelpers, MAX_PENDING_REPORTS } = require('./lib/venues');
 const createSchedulesRouter = require('./routes/schedules');
 const createScheduleGuestsRouter = require('./routes/scheduleGuests');
+const createAttendanceRouter = require('./routes/attendance');
 const createInquiriesRouter = require('./routes/inquiries');
 const { NEEDS_REPLY_COUNT_SQL } = createInquiriesRouter;
 const { pendingMigrations } = require('./lib/migrate');
@@ -360,6 +361,8 @@ app.use('/api', createSchedulesRouter({ dbGet, dbAll, dbRun, dbTransaction, club
 app.use('/api', createScheduleGuestsRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth }));
 // 가입 전 문의: 비회원과 운영진의 문의방 (routes/inquiries.js)
 app.use('/api', createInquiriesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth }));
+// 회원별 참석 통계 (routes/attendance.js)
+app.use('/api', createAttendanceRouter({ dbGet, dbAll, clubAuth }));
 
 /* ------------------------------------------------------------------ */
 /* 동호회 단체 채팅 — 승인된 회원 전용 (REST: 이전 기록 / Socket.io: 실시간) */

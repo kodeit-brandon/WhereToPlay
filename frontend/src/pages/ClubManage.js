@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight, Lock, MessagesSquare, Pencil } from 'lucide-react';
+import { Activity, ChevronDown, ChevronRight, Lock, MessagesSquare, Pencil } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
 import Avatar from '../components/Avatar';
@@ -437,6 +437,18 @@ export default function ClubManage() {
 
             {/* 받은 문의 (회장 또는 회원 관리 권한) */}
             {data.permissions.manage_members && <InquiriesLink clubId={club.id} />}
+
+            {/* 참석 통계 (회장 또는 일정·회원 관리 권한) */}
+            {(data.permissions.manage_schedules || data.permissions.manage_members) && (
+              <Link
+                to={`/clubs/${club.id}/attendance`}
+                className="mx-4 mt-3 flex items-center gap-2 px-4 py-3.5 bg-white rounded-2xl shadow-card text-sm font-bold text-gray-700 hover:bg-gray-50 transition-colors"
+              >
+                <Activity className="w-4 h-4 text-gray-400" aria-hidden="true" />
+                <span className="flex-1">참석 통계</span>
+                <ChevronRight className="w-4 h-4 text-gray-400" aria-hidden="true" />
+              </Link>
+            )}
 
             {/* 신규 가입 대기 (회장 또는 회원 관리 권한) */}
             {data.permissions.manage_members && (

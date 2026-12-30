@@ -31,6 +31,15 @@ export async function fetchClubMembers(clubId) {
   return res.data; // { club, my_role, my_role_label, is_president, permissions, pending, members }
 }
 
+/** 회원별 참석 통계 (회장, 일정 관리·회원 관리 권한). days: 30 | 90 → { club, days, schedule_count, members } */
+export async function fetchClubAttendance(clubId, days) {
+  const res = await axios.get(`${API_BASE}/api/clubs/${clubId}/attendance`, {
+    params: { days },
+    headers: authHeaders(getToken()),
+  });
+  return res.data;
+}
+
 /** 가입 신청 승인/거절. status: 'approved' | 'rejected' */
 export async function updateMemberStatus(clubId, userId, status) {
   const res = await axios.put(

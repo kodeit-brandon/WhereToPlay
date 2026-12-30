@@ -3745,3 +3745,86 @@ describe('가입 전 문의 (운영진 화면)', () => {
     expect(link).toHaveTextContent('3');
   });
 });
+
+describe('참석 통계 (운영진 화면)', () => {
+  const MANAGE = {
+    club: { id: 1, name: '잠실 셔틀콕즈', venue_id: 1, venue_name: '잠실 배드민턴 체육관', sport: '배드민턴', max_members: 30, member_count: 0 },
+    my_role: 'member', my_role_label: '총무', my_custom_role: { id: 12, name: '총무' }, is_president: false,
+    permissions: { manage_schedules: true, manage_members: false, manage_club: false }, can_access_manage: true, pending: [], members: [],
+  };
+  const row = (user_id, nickname, extra) => ({
+    user_id, nickname, profile_image: null, role: 'member', custom_role_name: null, role_label: '회원', joined_at: '2026-09-01 10:00:00',
+    schedule_count: 4, attend: 0, absent: 0, maybe: 0, no_response: 0, attendance_rate: 0, last_attended_at: null, ...extra,
+  });
+  const MONTH = {
+    club: { id: 1, name: '잠실 셔틀콕즈' }, days: 30, schedule_count: 4,
+    members: [
+      row(1, '민수', { role: 'admin', role_label: '회장', attend: 3, no_response: 1, attendance_rate: 75, last_attended_at: '2026-12-03 19:00:00' }),
+      row(6, '유나', { absent: 4 }),
+      row(9, '새친구', { schedule_count: 0, attendance_rate: null }),
+    ],
+  };
+  let manage; // GET /api/clubs/1/members 응답
+  let byDays; // GET /api/clubs/1/attendance 응답 (기간별)
+
+  beforeEach(() => {
+    manage = MANAGE;
+    byDays = { 30: MONTH, 90: { ...MONTH, days: 90, schedule_count: 11, members: [row(6, '유나', { schedule_count: 11, attend: 5, attendance_rate: 45 })] } };
+    localStorage.setItem('wtp.token', FAKE_TOKEN);
+    localStorage.setItem('wtp.user', JSON.stringify(ME));
+    axios.get.mockImplementation((url, config) => {
+      if (url.endsWith('/api/auth/me')) return Promise.resolve({ data: { user: ME } });
+      if (url.endsWith('/api/clubs/1/members')) return Promise.resolve({ data: manage });
+      if (url.endsWith('/api/clubs/1/attendance')) return Promise.resolve({ data: byDays[config.params.days] });
+      return Promise.resolve({ data: [] });
+    });
+  });
+
+  test("동호회 관리의 '참석 통계'로 들어가면 회원별 참석 횟수가 보이고, 기간을 바꿀 수 있다", async () => {
+    renderApp('/clubs/1/manage');
+    fireEvent.click(await screen.findByRole('link', { name: '참석 통계' }));
+
+    const rows = within(await screen.findByRole('list', { name: '회원별 참석' })).getAllByRole('listitem');
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toHaveTextContent('민수');
+    expect(rows[0]).toHaveTextContent('회장');
+    expect(rows[0]).toHaveTextContent('75%');
+    expect(rows[0]).toHaveTextContent('4번 중 3번');
+    expect(rows[0]).toHaveTextContent('응답 없음 1번');
+    expect(rows[1]).toHaveTextContent('0%');
+    expect(rows[1]).toHaveTextContent('참석한 일정 없음');
+    expect(rows[2]).toHaveTextContent('가입한 뒤 열린 일정이 없어요');
+    expect(rows[2]).not.toHaveTextContent('%');
+    expect(screen.getByRole('button', { name: '최근 30일' })).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: '최근 90일' }));
+    expect(await screen.findByText('11번 중 5번')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '최근 90일' })).toHaveAttribute('aria-pressed', 'true');
+    expect(axios.get).toHaveBeenLastCalledWith('http://localhost:5001/api/clubs/1/attendance', {
+      params: { days: 90 }, headers: { Authorization: `Bearer ${FAKE_TOKEN}` },
+    });
+  });
+
+  test("동호회 정보 관리 권한만 있는 운영진에게는 '참석 통계'가 없다", async () => {
+    manage = { ...MANAGE, permissions: { manage_schedules: false, manage_members: false, manage_club: true } };
+    renderApp('/clubs/1/manage');
+    expect(await screen.findByText('기존 회원 목록')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: '참석 통계' })).not.toBeInTheDocument();
+  });
+
+  test('기간 안에 열린 일정이 없거나 권한이 없으면 안내를 보여 준다', async () => {
+    byDays = { 30: { ...MONTH, schedule_count: 0 } };
+    renderApp('/clubs/1/attendance');
+    expect(await screen.findByText('최근 30일 동안 열린 일정이 없어요.')).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: '회원별 참석' })).not.toBeInTheDocument();
+    cleanup();
+
+    axios.get.mockImplementation((url) => {
+      if (url.endsWith('/api/auth/me')) return Promise.resolve({ data: { user: ME } });
+      return Promise.reject({ response: { status: 403, data: { error: '회장 또는 일정·회원 관리 권한이 있는 운영진만 이용할 수 있습니다.' } } });
+    });
+    renderApp('/clubs/1/attendance');
+    expect(await screen.findByText(/회원 관리 권한이 있는 운영진만/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '내 모임으로' })).toHaveAttribute('href', '/my-clubs');
+  });
+});

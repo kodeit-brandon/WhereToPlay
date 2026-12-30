@@ -2,6 +2,29 @@
 
 최신 기록이 맨 위에 온다. 작업 규칙은 `RULES.md`를 본다.
 
+## 2026-12-30 (밤)
+- 한 일: 3단계 '참석 통계' 1차로, 운영진이 보는 회원별 참석 통계를 만들었다. **정식 테스트 전이라 코드와 이 로그는 `claude/project-thread-8zmzfc` 브랜치에 있다**(기능 8d6c16d, main 1f09083 에서 시작했고 auto-dev 07c5c95 와 내용이 같다).
+  - 화면: 동호회 관리 → '참석 통계'(`/clubs/:clubId/attendance`). 최근 30일·90일을 고르면 회원마다 참석률, '4번 중 3번', 마지막 참석일, 응답하지 않은 횟수가 많이 참석한 순으로 나온다.
+  - 서버: `GET /api/clubs/:clubId/attendance?days=30|90`(생략하면 30). 숫자를 세는 규칙은 `backend/lib/memberAttendance.js` 에 모았다.
+  - 세는 규칙: 이미 시작한 일정만, 그 회원이 가입한 뒤에 열린 것만 센다. 가입하기 전에 투표가 마감된 일정은 뺀다. 게스트로 확정된 뒤 회원이 된 사람은 그 일정을 참석으로 센다. 마지막 참석일은 고른 기간보다 오래됐어도 보여 준다.
+  - 실제 출석이 아니라 '참석' 투표 기준이라고 화면에 적었다.
+- 이유: 2단계 '사진 업로드'는 저장소 결정, 3단계 '알림'은 앱 형태와 푸시 서비스 결정, '회비 장부'는 누가 볼 수 있는지 결정이 필요하다. '참석 통계'는 지금 있는 투표 기록만으로 만들 수 있고 지난 회차가 다음 할 일로 권했다.
+- 변경 파일: backend/lib/memberAttendance.js·backend/routes/attendance.js(신규), backend/server.js, frontend/src/pages/ClubAttendance.js·frontend/src/utils/attendance.js(신규), frontend/src/pages/ClubManage.js, frontend/src/App.js, frontend/src/api/clubs.js 와 테스트 3개 파일(backend/tests/memberAttendance.test.js, frontend/src/utils/attendance.test.js, frontend/src/App.test.js)
+- 테스트: 정식 Jest 와 빌드는 돌리지 못함(`npm ci` 허락 대기). 새 테스트는 서버 9개, 화면 3개, utils 3개다. 설치 없는 임시 실행기 결과:
+  - 서버 535/537 (임시 PostgreSQL). 못 돌린 2개는 소켓 테스트다.
+  - 화면 App.test.js 181/181, utils 32/32.
+  - 정식으로 돌리면 서버 537개, 화면 221개일 것으로 본다. 못 한 것: 정식 Jest, 진짜 React, 빌드, 소켓, 실제 브라우저 화면.
+- 로컬에서 할 일: 새 마이그레이션 없음, package 파일 변경 없음.
+- 다음 할 일:
+  1. 이 브랜치의 정식 테스트와 빌드가 통과하면 auto-dev 에 합친다.
+  2. 그다음 '참석 통계' 2차: 일정별 참석 인원(지난 일정마다 회원 참석 + 게스트 수). 이것까지 끝나야 기획서 체크박스를 `[x]` 로 바꾼다.
+- 결정 필요:
+  - 참석 통계를 누가 볼지: 지금은 회장과 '일정 관리' 또는 '회원 관리' 권한이 있는 운영진만 본다. 일반 회원에게는 보이지 않는다. 바꾸려면 `backend/routes/attendance.js` 의 권한 검사와 `ClubManage.js` 의 링크 조건을 고친다.
+  - 밤 작업이 작업용 클라우드에서 `npm ci` 로 프로젝트 패키지를 설치해도 되는지 (2026-12-24 부터 대기).
+  - 동호회 관리에 실력·활동 시간 수정 칸을 먼저 넣을지 (2026-12-22 부터 대기).
+- 제안:
+  - 투표를 잘 안 하는 동호회는 참석률이 실제보다 낮게 나온다. 일정이 끝난 뒤 운영진이 실제 온 사람을 체크하는 '출석 확인'을 넣으면 이 통계와 동호회 카드의 참석률이 함께 정확해진다(새 칸이 필요해 마이그레이션이 생긴다).
+
 ## 2026-12-30 (브랜든 요청, 브랜치 합치기)
 - 한 일: 브랜든이 "지금까지 한 모든 브랜치들을 다 main으로 다 합쳐줘"라고 해서, `claude/wheretoplay-night-1229`(1321296)를 auto-dev 에 합쳤다(앞으로 감기). 이 브랜치에 앞선 밤 작업 브랜치 `ertciu`·`0b2kqo`·`ijqt3j`·`bgun42`·`wheretoplay-night-1228-rqnskh` 의 코드가 모두 들어 있다. 그다음 PR #2 로 auto-dev 를 main 에 머지했다. '가입 전 문의' 체크박스를 `[x]` 로 바꿨다.
   - 원격 브랜치를 모두 확인했다. main·auto-dev·1229 에 없는 커밋을 가진 브랜치는 없었다(`project-thread-5puzqq` 는 12-15 의 옛 브랜치로, 커밋이 모두 이미 들어 있다). 브랜치는 지우지 않았다.

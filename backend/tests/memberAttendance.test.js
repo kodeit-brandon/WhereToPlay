@@ -1,5 +1,6 @@
 /**
- * 회원별 참석 통계 테스트 — GET /api/clubs/:clubId/attendance (lib/memberAttendance.js)
+ * 참석 통계 테스트 (lib/memberAttendance.js)
+ *   회원별 GET /api/clubs/:clubId/attendance, 일정별 GET /api/clubs/:clubId/attendance/schedules
  *
  * 샘플 일정이 없는 '마포 배드민턴 클럽'(동호회 7, 회장 민수 · 회원 현우·서연)에
  * 오늘 기준 상대 시각으로 일정을 넣어 확인한다. (샘플 일정은 날짜가 고정돼 있다)
@@ -48,6 +49,11 @@ const getAttendance = (userId, query = '', clubId = MAPO_CLUB) => {
   if (userId) req.set('Authorization', authHeader(userId));
   return req;
 };
+
+const addGuest = (schedule, userId, status) =>
+  dbRun('INSERT INTO schedule_guests (schedule_id, user_id, status) VALUES (?, ?, ?)', [schedule.id, userId, status]);
+
+const getSchedules = (userId, query = '', clubId = MAPO_CLUB) => getAttendance(userId, `/schedules${query}`, clubId);
 
 const loadMembers = async (query) => {
   const res = await getAttendance(USERS.minsu, query);
@@ -184,10 +190,8 @@ describe('GET /api/clubs/:clubId/attendance — 숫자', () => {
     await addSchedule(2, 4); // 가입 전에 투표 마감
     const asGuest = await addSchedule(1, 4);
     const pendingGuest = await addSchedule(1.5, 4);
-    const addGuest = (s, status) =>
-      dbRun('INSERT INTO schedule_guests (schedule_id, user_id, status) VALUES (?, ?, ?)', [s.id, USERS.seoyeon, status]);
-    await addGuest(asGuest, 'approved');
-    await addGuest(pendingGuest, 'pending');
+    await addGuest(asGuest, USERS.seoyeon, 'approved');
+    await addGuest(pendingGuest, USERS.seoyeon, 'pending');
 
     const members = await loadMembers();
     expect(members[USERS.seoyeon]).toMatchObject({
@@ -204,5 +208,92 @@ describe('GET /api/clubs/:clubId/attendance — 숫자', () => {
     await rsvp(a, USERS.seoyeon, 'attend'); // 1번 중 1번
     const { body } = await getAttendance(USERS.minsu);
     expect(body.members.map((m) => m.user_id)).toEqual([USERS.seoyeon, USERS.hyunwoo, USERS.minsu]);
+  });
+});
+
+describe('GET /api/clubs/:clubId/attendance/schedules — 일정별 참석 인원', () => {
+  test('권한과 입력 검사는 회원별 통계와 같다', async () => {
+    expect((await getSchedules(null)).status).toBe(401);
+    expect((await getSchedules(USERS.donghyun)).status).toBe(403); // 비회원
+    const member = await getSchedules(USERS.seoyeon); // 일반 회원
+    expect(member.status).toBe(403);
+    expect(member.body.schedules).toBeUndefined();
+    expect((await getSchedules(USERS.jiyoung, '', 1)).status).toBe(403); // 가입 대기
+    expect((await getSchedules(USERS.seoyeon, '', 1)).status).toBe(200); // 총무 (일정 권한만)
+    expect((await getSchedules(USERS.minsu, '', 9999)).status).toBe(404);
+    expect((await getSchedules(USERS.minsu, '?days=7')).status).toBe(400);
+  });
+
+  test('일정이 없으면 빈 목록이고 평균은 null', async () => {
+    const res = await getSchedules(USERS.minsu);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      club: { id: MAPO_CLUB, name: '마포 배드민턴 클럽' }, days: 30, schedule_count: 0, avg_attendance: null, schedules: [],
+    });
+  });
+
+  test('기간 안의 지난 일정만 최근 순으로, 회원 참석과 확정 게스트를 합쳐 센다', async () => {
+    const a = await addSchedule(9);
+    const b = await addSchedule(2);
+    const future = await addSchedule(-3);
+    const old = await addSchedule(60);
+    await rsvp(a, USERS.hyunwoo, 'attend');
+    await rsvp(a, USERS.seoyeon, 'maybe');
+    await rsvp(a, USERS.donghyun, 'attend'); // 그 뒤에 탈퇴한 사람 — 그날 온 사람으로 센다
+    await rsvp(b, USERS.minsu, 'attend');
+    await rsvp(b, USERS.hyunwoo, 'attend');
+    await rsvp(b, USERS.seoyeon, 'absent');
+    await addGuest(b, USERS.donghyun, 'approved');
+    await addGuest(b, USERS.jiyoung, 'pending');
+    await rsvp(future, USERS.minsu, 'attend');
+    await dbRun('UPDATE schedules SET capacity = 10 WHERE id = ?', [b.id]);
+
+    const { body } = await getSchedules(USERS.minsu);
+    expect(body.schedule_count).toBe(2);
+    expect(body.avg_attendance).toBe(2.5); // (3 + 2) ÷ 2
+    expect(body.schedules.map((s) => s.id)).toEqual([b.id, a.id]);
+    expect(body.schedules[0]).toEqual({
+      id: b.id, title: '테스트 일정', start_at: b.start_at, capacity: 10, venue_name: expect.any(String),
+      attend: 2, guests: 1, total: 3, maybe: 0, absent: 1, no_response: 0,
+    });
+    expect(body.schedules[1]).toMatchObject({ capacity: null, attend: 2, guests: 0, total: 2, maybe: 1, absent: 0, no_response: 1 });
+
+    const quarter = (await getSchedules(USERS.minsu, '?days=90')).body;
+    expect(quarter.schedules.map((s) => s.id)).toEqual([b.id, a.id, old.id]);
+    expect(quarter.avg_attendance).toBe(1.7); // (3 + 2 + 0) ÷ 3
+  });
+
+  test("'응답 없음'은 그때 응답할 수 있었던 지금 회원만 세고, 회원별 통계의 합과 같다", async () => {
+    await joinedDaysAgo(USERS.seoyeon, 3);
+    const beforeJoin = await addSchedule(10);
+    const closed = await addSchedule(2, 4); // 서연이 가입하기 전에 투표 마감
+    const asGuest = await addSchedule(1, 4); // 서연이 게스트로 왔던 일정
+    const open = await addSchedule(0.5);
+    await addGuest(asGuest, USERS.seoyeon, 'approved');
+    await rsvp(open, USERS.hyunwoo, 'attend');
+
+    const { body } = await getSchedules(USERS.minsu);
+    const silent = Object.fromEntries(body.schedules.map((s) => [s.id, s.no_response]));
+    expect(silent).toEqual({ [beforeJoin.id]: 2, [closed.id]: 2, [asGuest.id]: 2, [open.id]: 2 });
+    expect(body.schedules.find((s) => s.id === asGuest.id)).toMatchObject({ attend: 0, guests: 1, total: 1 });
+
+    const members = Object.values(await loadMembers());
+    expect(members.reduce((n, m) => n + m.no_response, 0)).toBe(8);
+  });
+
+  test('30일 평균은 동호회 카드의 평균 참가 인원과 같다', async () => {
+    const a = await addSchedule(2);
+    const b = await addSchedule(5);
+    await addSchedule(8);
+    await rsvp(a, USERS.hyunwoo, 'attend');
+    await rsvp(a, USERS.seoyeon, 'attend');
+    await rsvp(b, USERS.hyunwoo, 'attend');
+    await addGuest(b, USERS.donghyun, 'approved');
+
+    const { body } = await getSchedules(USERS.minsu);
+    const venue = await request(app).get(`/api/venues/${MAPO_VENUE}/clubs`);
+    const card = venue.body.clubs.find((c) => c.id === MAPO_CLUB);
+    expect(body.avg_attendance).toBe(1.3);
+    expect(card.activity).toMatchObject({ recent_schedule_count: 3, avg_attendance: body.avg_attendance });
   });
 });

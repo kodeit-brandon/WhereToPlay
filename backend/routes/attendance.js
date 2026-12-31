@@ -1,6 +1,8 @@
 /**
  * 참석 통계 API
- *   GET /api/clubs/:clubId/attendance?days=30|90   회원별 참석 횟수 (회장, 일정 관리·회원 관리 권한)
+ *   GET /api/clubs/:clubId/attendance?days=30|90             회원별 참석 횟수
+ *   GET /api/clubs/:clubId/attendance/schedules?days=30|90   지난 일정별 참석 인원
+ *   (둘 다 회장, 일정 관리·회원 관리 권한)
  *
  * 숫자를 세는 규칙은 lib/memberAttendance.js 에 있다.
  *
@@ -12,10 +14,22 @@
 const express = require('express');
 const authMiddleware = require('../middleware/authMiddleware');
 const { roleLabel } = require('../lib/clubAuth');
-const { parseAttendanceDays, loadMemberAttendance } = require('../lib/memberAttendance');
+const { parseAttendanceDays, loadMemberAttendance, loadScheduleAttendance } = require('../lib/memberAttendance');
 
 function createAttendanceRouter({ dbGet, dbAll, clubAuth }) {
   const router = express.Router();
+
+  /** 권한과 기간 확인 → { club, days } | { status, error } */
+  async function getAttendanceRequest(req) {
+    const ctx = await clubAuth.getClubContext(Number(req.params.clubId), req.user.id);
+    if (ctx.error) return { status: ctx.status, error: ctx.error };
+    if (!ctx.perms.schedules && !ctx.perms.members) {
+      return { status: 403, error: '회장 또는 일정·회원 관리 권한이 있는 운영진만 이용할 수 있습니다.' };
+    }
+    const days = parseAttendanceDays(req.query.days);
+    if (!days) return { status: 400, error: 'days는 30 또는 90만 가능합니다.' };
+    return { club: { id: ctx.club.id, name: ctx.club.name }, days };
+  }
 
   /**
    * 200 → { club: { id, name }, days, schedule_count,
@@ -25,24 +39,28 @@ function createAttendanceRouter({ dbGet, dbAll, clubAuth }) {
    * 400 잘못된 동호회 ID·기간 / 401 비로그인 / 403 권한 없음 / 404 없는 동호회
    */
   router.get('/clubs/:clubId/attendance', authMiddleware, async (req, res) => {
-    const ctx = await clubAuth.getClubContext(Number(req.params.clubId), req.user.id);
-    if (ctx.error) return res.status(ctx.status).json({ error: ctx.error });
-    if (!ctx.perms.schedules && !ctx.perms.members) {
-      return res
-        .status(403)
-        .json({ error: '회장 또는 일정·회원 관리 권한이 있는 운영진만 이용할 수 있습니다.' });
-    }
+    const { club, days, status, error } = await getAttendanceRequest(req);
+    if (error) return res.status(status).json({ error });
 
-    const days = parseAttendanceDays(req.query.days);
-    if (!days) return res.status(400).json({ error: 'days는 30 또는 90만 가능합니다.' });
-
-    const { schedule_count, members } = await loadMemberAttendance({ dbGet, dbAll }, ctx.club.id, days);
+    const { schedule_count, members } = await loadMemberAttendance({ dbGet, dbAll }, club.id, days);
     return res.json({
-      club: { id: ctx.club.id, name: ctx.club.name },
+      club,
       days,
       schedule_count,
       members: members.map((m) => ({ ...m, role_label: roleLabel(m.role, m.custom_role_name) })),
     });
+  });
+
+  /**
+   * 200 → { club: { id, name }, days, schedule_count, avg_attendance,
+   *         schedules: [{ id, title, start_at, capacity, venue_name, attend, guests, total, maybe, absent, no_response }] }
+   *  - 최근 일정이 먼저. total = 회원 참석(attend) + 확정 게스트(guests)
+   * 400 / 401 / 403 / 404 는 위와 같다
+   */
+  router.get('/clubs/:clubId/attendance/schedules', authMiddleware, async (req, res) => {
+    const { club, days, status, error } = await getAttendanceRequest(req);
+    if (error) return res.status(status).json({ error });
+    return res.json({ club, days, ...(await loadScheduleAttendance({ dbAll }, club.id, days)) });
   });
 
   return router;

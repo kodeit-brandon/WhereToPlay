@@ -361,7 +361,7 @@ app.use('/api', createSchedulesRouter({ dbGet, dbAll, dbRun, dbTransaction, club
 app.use('/api', createScheduleGuestsRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth }));
 // 가입 전 문의: 비회원과 운영진의 문의방 (routes/inquiries.js)
 app.use('/api', createInquiriesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth }));
-// 회원별 참석 통계 (routes/attendance.js)
+// 참석 통계: 회원별·일정별 (routes/attendance.js)
 app.use('/api', createAttendanceRouter({ dbGet, dbAll, clubAuth }));
 
 /* ------------------------------------------------------------------ */

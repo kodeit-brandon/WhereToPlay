@@ -3764,6 +3764,16 @@ describe('참석 통계 (운영진 화면)', () => {
       row(9, '새친구', { schedule_count: 0, attendance_rate: null }),
     ],
   };
+  const past = (id, title, start_at, extra) => ({
+    id, title, start_at, capacity: null, venue_name: '잠실 배드민턴 체육관', attend: 0, guests: 0, total: 0, maybe: 0, absent: 0, no_response: 0, ...extra,
+  });
+  const SCHEDULES = {
+    club: { id: 1, name: '잠실 셔틀콕즈' }, days: 30, schedule_count: 2, avg_attendance: 6.5,
+    schedules: [
+      past(31, '정기 운동', '2026-12-20 19:00:00', { capacity: 16, attend: 10, guests: 2, total: 12, absent: 3, no_response: 4 }),
+      past(30, '번개 게임', '2026-12-17 20:30:00', { attend: 1, total: 1 }),
+    ],
+  };
   let manage; // GET /api/clubs/1/members 응답
   let byDays; // GET /api/clubs/1/attendance 응답 (기간별)
 
@@ -3776,6 +3786,7 @@ describe('참석 통계 (운영진 화면)', () => {
       if (url.endsWith('/api/auth/me')) return Promise.resolve({ data: { user: ME } });
       if (url.endsWith('/api/clubs/1/members')) return Promise.resolve({ data: manage });
       if (url.endsWith('/api/clubs/1/attendance')) return Promise.resolve({ data: byDays[config.params.days] });
+      if (url.endsWith('/api/clubs/1/attendance/schedules')) return Promise.resolve({ data: { ...SCHEDULES, days: config.params.days } });
       return Promise.resolve({ data: [] });
     });
   });
@@ -3803,6 +3814,33 @@ describe('참석 통계 (운영진 화면)', () => {
     expect(axios.get).toHaveBeenLastCalledWith('http://localhost:5001/api/clubs/1/attendance', {
       params: { days: 90 }, headers: { Authorization: `Bearer ${FAKE_TOKEN}` },
     });
+  });
+
+  test("'일정별'을 누르면 지난 일정마다 참석 인원과 평균이 보이고, 고른 기간은 그대로다", async () => {
+    renderApp('/clubs/1/attendance');
+    await screen.findByRole('list', { name: '회원별 참석' });
+    fireEvent.click(screen.getByRole('button', { name: '최근 90일' }));
+    await screen.findByText('11번 중 5번');
+    fireEvent.click(screen.getByRole('button', { name: '일정별' }));
+
+    const rows = within(await screen.findByRole('list', { name: '일정별 참석' })).getAllByRole('listitem');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent('정기 운동');
+    expect(rows[0]).toHaveTextContent('12월 20일 (일) 19:00 · 잠실 배드민턴 체육관');
+    expect(rows[0]).toHaveTextContent('12명');
+    expect(rows[0]).toHaveTextContent('정원 16명');
+    expect(rows[0]).toHaveTextContent('회원 10명 · 게스트 2명 · 불참 3명 · 응답 없음 4명');
+    expect(rows[1]).not.toHaveTextContent('정원');
+    expect(rows[1]).not.toHaveTextContent('게스트');
+    expect(screen.getByText('6.5명')).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: '회원별 참석' })).not.toBeInTheDocument();
+    expect(axios.get).toHaveBeenLastCalledWith('http://localhost:5001/api/clubs/1/attendance/schedules', {
+      params: { days: 90 }, headers: { Authorization: `Bearer ${FAKE_TOKEN}` },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '회원별' }));
+    expect(await screen.findByText('11번 중 5번')).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: '일정별 참석' })).not.toBeInTheDocument();
   });
 
   test("동호회 정보 관리 권한만 있는 운영진에게는 '참석 통계'가 없다", async () => {

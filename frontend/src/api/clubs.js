@@ -40,6 +40,15 @@ export async function fetchClubAttendance(clubId, days) {
   return res.data;
 }
 
+/** 지난 일정별 참석 인원 (권한은 위와 같다). days: 30 | 90 → { club, days, schedule_count, avg_attendance, schedules } */
+export async function fetchScheduleAttendance(clubId, days) {
+  const res = await axios.get(`${API_BASE}/api/clubs/${clubId}/attendance/schedules`, {
+    params: { days },
+    headers: authHeaders(getToken()),
+  });
+  return res.data;
+}
+
 /** 가입 신청 승인/거절. status: 'approved' | 'rejected' */
 export async function updateMemberStatus(clubId, userId, status) {
   const res = await axios.put(

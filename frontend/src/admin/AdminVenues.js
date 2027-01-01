@@ -8,6 +8,7 @@ import { deleteAdminVenue, fetchAdminVenue, fetchAdminVenues, mapLinks, updateAd
 import { errorMessage } from '../api/auth';
 import { useSports } from '../sports/sportsStore';
 import { SportIconTile } from '../components/SportIcon';
+import { toggleVenueSport, venueSports } from '../utils/venues';
 
 const TABS = [
   ['pending', '승인 대기'],
@@ -23,13 +24,17 @@ const input =
 
 function EditForm({ venue, onCancel, onSaved }) {
   const activeSports = useSports(); // GET /api/sports
-  // 현재 종목이 비활성화돼 목록에 없더라도 선택지에 남겨 둔다
-  const sportOptions = activeSports.some((s) => s.name === venue.sport)
-    ? activeSports
-    : [{ name: venue.sport, inactive: true }, ...activeSports];
+  // 이 장소의 종목이 비활성화돼 목록에 없더라도 선택지에 남겨 둔다
+  const sportOptions = [
+    ...venueSports(venue)
+      .filter((name) => !activeSports.some((s) => s.name === name))
+      .map((name) => ({ name, inactive: true })),
+    ...activeSports,
+  ];
   const [f, setF] = useState({
     name: venue.name,
-    sport: venue.sport,
+    sport: venue.sport, // 대표 종목. 늘 sports 안에 있다
+    sports: venueSports(venue),
     address: venue.address,
     lat: String(venue.lat),
     lng: String(venue.lng),
@@ -71,16 +76,40 @@ function EditForm({ venue, onCancel, onSaved }) {
       <div className="grid grid-cols-2 gap-3">
         {field('name', '장소 이름', { maxLength: 60 })}
         <label className="block">
-          <span className="block mb-1 text-xs font-bold text-gray-500">종목</span>
-          <select name="sport" value={f.sport} onChange={set} className={input}>
-            {sportOptions.map((s) => (
-              <option key={s.name} value={s.name}>
-                {s.name}
-                {s.inactive ? ' (비활성)' : ''}
-              </option>
-            ))}
+          <span className="block mb-1 text-xs font-bold text-gray-500">대표 종목 (지도 아이콘)</span>
+          <select name="sport" value={f.sport} onChange={set} disabled={f.sports.length === 0} className={input}>
+            {sportOptions
+              .filter((s) => f.sports.includes(s.name))
+              .map((s) => (
+                <option key={s.name} value={s.name}>
+                  {s.name}
+                </option>
+              ))}
           </select>
         </label>
+      </div>
+      <div>
+        <span className="block mb-1 text-xs font-bold text-gray-500">이 장소에서 하는 종목 (여러 개 선택)</span>
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="이 장소에서 하는 종목">
+          {sportOptions.map((s) => {
+            const on = f.sports.includes(s.name);
+            return (
+              <button
+                key={s.name}
+                type="button"
+                aria-pressed={on}
+                onClick={() => setF((x) => ({ ...x, ...toggleVenueSport(x, s.name) }))}
+                className={`px-3 py-1.5 rounded-full border text-xs font-bold transition ${
+                  on ? 'bg-brand-50 border-brand-500 text-brand-700' : 'bg-white border-gray-200 text-gray-500 hover:bg-gray-50'
+                }`}
+              >
+                {s.name}
+                {s.inactive ? ' (비활성)' : ''}
+              </button>
+            );
+          })}
+        </div>
+        {f.sports.length === 0 && <p className="mt-1 text-xs text-red-600">종목을 하나 이상 골라 주세요.</p>}
       </div>
       {field('address', '주소', { maxLength: 200 })}
       <div className="grid grid-cols-3 gap-3">
@@ -101,7 +130,7 @@ function EditForm({ venue, onCancel, onSaved }) {
         <button type="button" onClick={onCancel} className="px-4 py-2 rounded-lg text-sm font-bold text-gray-600 hover:bg-gray-100">
           취소
         </button>
-        <button type="submit" disabled={saving} className="px-4 py-2 rounded-lg bg-gray-900 text-white text-sm font-bold disabled:opacity-50">
+        <button type="submit" disabled={saving || f.sports.length === 0} className="px-4 py-2 rounded-lg bg-gray-900 text-white text-sm font-bold disabled:opacity-50">
           {saving ? '저장 중…' : '저장'}
         </button>
       </div>
@@ -239,7 +268,10 @@ function DetailPanel({ id, onChanged, onDeleted }) {
         ) : (
           <dl className="grid grid-cols-[110px_1fr] gap-y-3 text-sm">
             <dt className="text-gray-400">종목</dt>
-            <dd className="font-medium">{v.sport}</dd>
+            <dd className="font-medium">
+              {venueSports(v).join(' · ')}
+              {venueSports(v).length > 1 && <span className="ml-1.5 text-xs text-gray-400">대표 {v.sport}</span>}
+            </dd>
             <dt className="text-gray-400">설명</dt>
             <dd className="font-medium whitespace-pre-line">{v.description || '-'}</dd>
             <dt className="text-gray-400">전화번호</dt>

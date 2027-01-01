@@ -80,6 +80,20 @@ describe('대표 종목과 연결 표 맞추기 (트리거)', () => {
 });
 
 describe('관리자 PUT /api/admin/venues/:id 의 sports', () => {
+  test('수정 화면처럼 대표 종목과 목록을 함께 보내면 둘 다 보낸 대로 바뀐다', async () => {
+    const before = await dbGet('SELECT sport FROM venues WHERE id = 5');
+    expect(before.sport).toBe('배드민턴');
+    // 대표를 새 종목으로 바꾸면서 예전 대표는 추가 종목으로 남긴다
+    const kept = await admin(request(app).put('/api/admin/venues/5')).send({ sport: '농구', sports: ['배드민턴', '농구'] });
+    expect(kept.status).toBe(200);
+    expect(kept.body.venue).toMatchObject({ sport: '농구', sports: ['농구', '배드민턴'] });
+    // 대표도 바꾸고 예전 종목은 뺀다
+    const swapped = await admin(request(app).put('/api/admin/venues/5')).send({ sport: '탁구', sports: ['탁구', '축구'] });
+    expect(swapped.body.venue).toMatchObject({ sport: '탁구', sports: ['탁구', '축구'] });
+    await admin(request(app).put('/api/admin/venues/5')).send({ sport: '배드민턴', sports: ['배드민턴', '탁구'] });
+    expect(await sportsOf(5)).toEqual(['배드민턴', '탁구']);
+  });
+
   test('종목 목록을 통째로 바꾼다 (대표 종목은 빠져 있어도 남는다)', async () => {
     const res = await admin(request(app).put('/api/admin/venues/4')).send({ sports: ['배구', '배구', ' 축구 '] });
     expect(res.status).toBe(200);

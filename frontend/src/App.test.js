@@ -1712,6 +1712,55 @@ describe('최고 관리자 백오피스', () => {
     expect(await within(panel).findByRole('heading', { name: /코드아이티 실내 체육관/ })).toBeInTheDocument();
   });
 
+  test('장소 수정: 종목을 여러 개 고르고 대표 종목을 정해 저장한다', async () => {
+    loginAs(ADMIN);
+    mockAdminApi();
+    const base = axios.get.getMockImplementation();
+    // 이름으로 종목을 추측해 가져온 체육관. '스쿼시'는 지금 비활성화된 종목
+    const gym = { ...detailOf(PENDING[0]), sport: '배드민턴', sports: ['배드민턴', '농구', '스쿼시'] };
+    axios.get.mockImplementation((url, ...rest) =>
+      url.endsWith('/api/admin/venues/7') ? Promise.resolve({ data: { venue: gym } }) : base(url, ...rest)
+    );
+    axios.put.mockResolvedValueOnce({
+      data: { message: '장소 정보를 저장했습니다.', venue: { ...PENDING[0], sport: '탁구', sports: ['탁구', '농구'] } },
+    });
+    renderApp('/admin/venues?status=pending&id=7');
+    const panel = await screen.findByLabelText('장소 상세 검수');
+    expect(within(panel).getByText('배드민턴 · 농구 · 스쿼시')).toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole('button', { name: '수정' }));
+
+    const form = screen.getByRole('form', { name: '장소 정보 수정' });
+    const group = within(form).getByRole('group', { name: '이 장소에서 하는 종목' });
+    const chip = (name) => within(group).getByRole('button', { name });
+    const main = within(form).getByLabelText(/대표 종목/);
+    const save = within(form).getByRole('button', { name: '저장' });
+    expect(chip('농구')).toHaveAttribute('aria-pressed', 'true');
+    expect(chip('탁구')).toHaveAttribute('aria-pressed', 'false');
+    expect(chip('스쿼시 (비활성)')).toHaveAttribute('aria-pressed', 'true');
+
+    // 모두 끄면 저장할 수 없다
+    fireEvent.click(chip('스쿼시 (비활성)'));
+    fireEvent.click(chip('배드민턴'));
+    expect(main).toHaveValue('농구'); // 대표 종목을 끄면 남은 종목이 대표가 된다
+    fireEvent.click(chip('농구'));
+    expect(within(form).getByText('종목을 하나 이상 골라 주세요.')).toBeInTheDocument();
+    expect(save).toBeDisabled();
+
+    fireEvent.click(chip('농구'));
+    fireEvent.click(chip('탁구'));
+    fireEvent.change(main, { target: { value: '탁구' } });
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(axios.put).toHaveBeenCalledWith(
+        'http://localhost:5001/api/admin/venues/7',
+        expect.objectContaining({ sport: '탁구', sports: ['농구', '탁구'] }),
+        AUTH
+      )
+    );
+    expect(await within(panel).findByText('탁구 · 농구')).toBeInTheDocument();
+  });
+
   test('장소가 500곳을 넘으면 일부만 보인다고 알려 주고, 검색은 서버에서 전체를 찾는다', async () => {
     loginAs(ADMIN);
     mockAdminApi();

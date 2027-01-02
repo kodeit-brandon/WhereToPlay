@@ -2,6 +2,32 @@
 
 최신 기록이 맨 위에 온다. 작업 규칙은 `RULES.md`를 본다.
 
+## 2027-01-02
+- 한 일: 회장·일정 관리 운영진이 확정한 게스트를 시작 전에 취소할 수 있게 했다. **정식 테스트 전이라 코드와 이 로그는 `claude/project-thread-7irfx3` 브랜치에 있다**(기능 c2129db, auto-dev abe8b82 에서 시작).
+  - 운영진 화면: 일정 창의 확정된 게스트 이름 옆 X → 확인창 → 취소. 자리는 바로 다시 비고 '게스트 필요'가 켜져 있으면 다시 모집한다. 일반 회원과 지난 일정에는 버튼이 없다.
+  - 게스트 쪽: 안내 화면에 '확정 취소됨'(거절과 다른 문구), 내 일정과 마이페이지에는 시작 전까지 흐린 카드로 '게스트 확정 취소됨'이 남는다. 앱 알림이 아직 없어서 그냥 사라지면 모르고 장소로 갈 수 있기 때문이다. 마이페이지의 일정 수에는 세지 않는다.
+  - 서버: `DELETE /api/schedules/:scheduleId/guest-applications/:guestId`. 승인 대기 신청·이미 취소된 신청·지난 일정은 409. 일정 상세 `attendees.guests` 에 `guest_id`, 게스트 안내 `my_application` 에 `removed_at`, 내 일정에 `guest_removed` 를 더했다.
+  - 표: `migrations/006_guest_removed_at.sql` 이 `schedule_guests.removed_at` 을 더한다. 상태는 기존 'rejected' 를 쓰고 이 칸으로 '거절'과 '확정 취소'를 나눈다. 인원을 세는 기존 쿼리는 그대로다.
+- 이유: 직전 회차의 "다음 할 일" 2번. 회비 장부는 누가 쓰고 볼지 답을 기다린다. 지금까지는 잘못 승인해도 본인만 취소할 수 있었다.
+- 변경 파일: backend/migrations/006_guest_removed_at.sql·frontend/src/components/ConfirmedGuests.js(신규), backend/routes/scheduleGuests.js·schedules.js, backend/lib/schedules.js, frontend/src/components/ScheduleSheet.js·MyScheduleCard.js, frontend/src/pages/GuestApply.js·MyPage.js, frontend/src/api/scheduleGuests.js·me.js 와 테스트 2개 파일(backend/tests/scheduleGuests.test.js, frontend/src/App.test.js), docs/PLANNING.md
+- 테스트: 정식 Jest 와 빌드는 돌리지 못함(`npm ci` 허락 대기). 새 테스트는 서버 6개, 화면 4개다. 설치 없는 임시 실행기 결과:
+  - 서버 547/549 (임시 PostgreSQL). 못 돌린 2개는 소켓 테스트다.
+  - 화면 App.test.js 187/187, utils 34/34. `SportIcon.test.jsx` 3개는 임시 실행기에서만 실패한다(이번 변경 전 코드에서도 같다).
+  - 정식으로 돌리면 서버 549개, 화면 229개일 것으로 본다. 못 한 것: 정식 Jest, 진짜 React, 빌드, 소켓, 실제 브라우저 화면.
+- 로컬에서 할 일: 새 마이그레이션이 있다. 합친 뒤 `cd backend && npm run db:migrate`(안 하면 서버가 안내를 보이고 멈춘다). package 파일 변경 없음.
+- 다음 할 일:
+  1. 이 브랜치의 정식 테스트와 빌드가 통과하면 auto-dev 에 합친다.
+  2. 회비 장부의 답이 있으면 회비 장부 1차. 답이 없으면 '장소 직접 등록 지도가 설정한 동네에서 시작하기'(2026-12-28 제안, 지금은 늘 잠실에서 시작)를 권한다.
+- 결정 필요:
+  - (새로 생김, 급하지 않음) 확정이 취소된 게스트가 같은 일정에 다시 신청할 수 있게 할지. 지금은 거절과 같이 다시 신청할 수 없다. 바꾸려면 `scheduleGuests.js` 의 신청 API 에서 거절 검사를 고친다.
+  - 회비 장부를 누가 쓰고 볼지 (2026-12-31 부터).
+  - 체육시설을 다시 가져올 때 관리자가 고친 내용을 지키는 일을 먼저 할지 (2027-01-01 부터).
+  - 참석 통계를 누가 볼지 (2026-12-30 부터, 지금은 회장과 일정·회원 관리 운영진).
+  - 밤 작업이 작업용 클라우드에서 `npm ci` 로 프로젝트 패키지를 설치해도 되는지 (2026-12-24 부터).
+  - 동호회 관리에 실력·활동 시간 수정 칸을 먼저 넣을지 (2026-12-22 부터).
+- 제안:
+  - 운영진이 일정 자체를 지우면 확정된 게스트의 내 일정에서도 말없이 사라진다. 앱 푸시를 붙일 때 '게스트 확정·확정 취소·일정 삭제'를 첫 알림에 넣는 편이 맞다.
+
 ## 2027-01-01
 - 한 일: 관리자 장소 수정 화면에서 종목을 여러 개 고를 수 있게 했다. **정식 테스트 전이라 코드와 이 로그는 `claude/wheretoplay-night-0101-aynvk8` 브랜치에 있다**(기능 cdce84a, auto-dev 63e3e24 에서 시작).
   - 수정 양식(`/admin/venues` → 장소 → 수정): '이 장소에서 하는 종목'을 버튼으로 켜고 끈다. '대표 종목'은 켠 종목 중에서 고른다. 대표를 끄면 남은 종목이 대표가 되고, 하나도 없으면 저장할 수 없다. 비활성 종목도 이 장소에 달려 있으면 '(비활성)'으로 보인다.

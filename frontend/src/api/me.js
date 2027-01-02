@@ -20,7 +20,10 @@ export async function changePassword({ currentPassword, newPassword }) {
   return res.data;
 }
 
-/** 내가 참석 투표한 예정 일정 (날짜 오름차순) */
+/**
+ * 내가 참석 투표했거나 게스트로 확정된 예정 일정 (날짜 오름차순)
+ * 운영진이 게스트 확정을 취소한 일정은 guest_removed: true 로 함께 온다
+ */
 export async function fetchMySchedules() {
   const res = await axios.get(`${API_BASE}/api/users/me/schedules`, auth());
   return Array.isArray(res.data?.schedules) ? res.data.schedules : [];

@@ -179,11 +179,14 @@ function UpcomingSchedules() {
     };
   }, []);
 
+  // 게스트 확정이 취소된 일정은 목록에는 보여 주되 내가 갈 일정 수에는 넣지 않는다
+  const goingCount = (list || []).filter((s) => !s.guest_removed).length;
+
   return (
     <section className="mx-4 mt-6" aria-labelledby="my-upcoming-title">
       <div className="flex items-center justify-between mb-3">
         <h2 id="my-upcoming-title" className="text-[15px] font-bold text-gray-900">
-          다가오는 내 일정 {list && list.length > 0 && <span className="text-brand-500">{list.length}</span>}
+          다가오는 내 일정 {goingCount > 0 && <span className="text-brand-500">{goingCount}</span>}
         </h2>
         {list && list.length > PREVIEW_COUNT && (
           <Link to="/my/schedules" className="text-sm font-bold text-brand-600">

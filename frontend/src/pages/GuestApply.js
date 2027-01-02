@@ -14,6 +14,12 @@ const APPLICATION_STATUS = {
   pending: { label: '승인 대기 중', tone: 'bg-amber-50 text-amber-700', text: '운영진이 확인하면 참여가 확정돼요.' },
   approved: { label: '참여 확정', tone: 'bg-brand-50 text-brand-700', text: '참여가 확정됐어요. 시간에 맞춰 장소로 가 주세요.' },
   rejected: { label: '신청 거절', tone: 'bg-gray-100 text-gray-600', text: '운영진이 이번 신청을 받지 않았어요.' },
+  // 확정됐다가 운영진이 취소함 (서버는 rejected + removed_at 으로 준다)
+  removed: {
+    label: '확정 취소됨',
+    tone: 'bg-red-50 text-red-600',
+    text: '운영진이 참여 확정을 취소했어요. 이 일정에는 참여할 수 없으니 장소로 가지 마세요.',
+  },
 };
 
 function InfoRow({ Icon, children }) {
@@ -85,7 +91,7 @@ export default function GuestApply() {
   const s = data?.schedule;
   const mine = data?.my_application;
   const activeApp = mine && APPLICATION_STATUS[mine.status] ? mine : null; // 취소한 신청은 없는 것으로 본다
-  const status = activeApp ? APPLICATION_STATUS[activeApp.status] : null;
+  const status = activeApp ? APPLICATION_STATUS[activeApp.removed_at ? 'removed' : activeApp.status] : null;
   const canApply = s && !data.is_member && !activeApp && s.guest_open;
 
   return (

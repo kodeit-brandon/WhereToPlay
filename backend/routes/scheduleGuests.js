@@ -5,10 +5,12 @@
  *   DELETE /api/schedules/:scheduleId/guest-applications/me          내 신청 취소
  *   GET    /api/schedules/:scheduleId/guest-applications             신청 목록 (회장·일정 관리 권한)
  *   PUT    /api/schedules/:scheduleId/guest-applications/:guestId    승인·거절 (회장·일정 관리 권한)
+ *   DELETE /api/schedules/:scheduleId/guest-applications/:guestId    확정한 게스트 취소 (회장·일정 관리 권한, 2027-01-02)
  *
  * 급구 여부는 일정의 guest_slots(모집 인원, NULL 이면 급구 아님)로 정하고, 운영진이 일정 등록·수정에서 바꾼다.
  * 기획서에 정해지지 않은 부분은 바꾸기 쉬운 기본값으로 두었다:
  *   - 신청은 운영진 승인을 거쳐야 확정된다 (자동 확정 아님)
+ *   - 운영진이 확정을 취소한 게스트는 거절과 같이 다시 신청할 수 없다
  *   - 참가비 결제는 없다 (일정의 참가비는 안내로만 보여 준다)
  *   - 정원은 회원 참석 + 확정된 급구 참가자를 합쳐 센다
  *   - 운영진이 급구를 켜면 비공개 동호회의 일정이라도 급구 안내(제목·시간·장소·인원)는 신청자에게 보인다
@@ -74,10 +76,11 @@ function createScheduleGuestsRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAu
   }
 
   const myApplication = (userId, scheduleId) =>
-    dbGet('SELECT id, status, message, created_at, updated_at FROM schedule_guests WHERE schedule_id = ? AND user_id = ?', [
-      scheduleId,
-      userId,
-    ]);
+    dbGet(
+      `SELECT id, status, message, created_at, updated_at, removed_at FROM schedule_guests
+       WHERE schedule_id = ? AND user_id = ?`,
+      [scheduleId, userId]
+    );
 
   /**
    * GET /api/schedules/:scheduleId/guest  (로그인)
@@ -85,7 +88,8 @@ function createScheduleGuestsRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAu
    * 급구 중이 아니고 내 신청도 없으면 404 (급구하지 않는 일정은 비회원에게 드러내지 않는다).
    * 200 → { schedule: { id, title, start_at, end_at, fee, capacity, guest_slots, guest_count, attend_count,
    *                     guest_open, closed_reason, sport, club: { id, name }, venue: { id, name, address } },
-   *         is_member, my_application: { id, status, message, created_at, updated_at } | null }
+   *         is_member, my_application: { id, status, message, created_at, updated_at, removed_at } | null }
+   *   removed_at: 확정됐다가 운영진이 취소한 시각 (그때 status 는 'rejected'). 그 밖에는 null
    */
   router.get('/schedules/:scheduleId/guest', authMiddleware, async (req, res) => {
     const loaded = await loadSchedule(req.params.scheduleId);
@@ -145,7 +149,11 @@ function createScheduleGuestsRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAu
       return res.status(409).json({ error: '이미 참여 신청한 일정입니다.' });
     }
     if (mine && mine.status === 'rejected') {
-      return res.status(409).json({ error: '운영진이 거절한 신청은 다시 낼 수 없어요.' });
+      return res.status(409).json({
+        error: mine.removed_at
+          ? '운영진이 참여 확정을 취소한 일정은 다시 신청할 수 없어요.'
+          : '운영진이 거절한 신청은 다시 낼 수 없어요.',
+      });
     }
 
     const reason = closedReason(s);
@@ -305,6 +313,37 @@ function createScheduleGuestsRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAu
       return res.status(409).json({ error: '게스트 자리나 일정 정원이 모두 찼어요. 인원을 늘린 뒤 승인해 주세요.' });
     }
     return res.json({ message: '참여를 확정했어요.', application: await getApplication(app.id) });
+  });
+
+  /**
+   * DELETE /api/schedules/:scheduleId/guest-applications/:guestId  (회장·일정 관리 권한)
+   * 확정한 게스트를 시작 전에 취소한다. 그 자리는 다시 비고, 그 사람은 이 일정에 다시 신청할 수 없다(거절과 같다).
+   * 승인 대기 신청은 여기서 처리하지 않는다 (PUT 으로 거절한다).
+   * 200 → { message, application }
+   */
+  router.delete('/schedules/:scheduleId/guest-applications/:guestId', authMiddleware, async (req, res) => {
+    const ctx = await getManageContext(req.params.scheduleId, req.user.id);
+    if (ctx.error) return res.status(ctx.status).json({ error: ctx.error });
+    const s = ctx.schedule;
+
+    const guestId = idParamPlain(req.params.guestId);
+    if (!guestId) return res.status(400).json({ error: '잘못된 신청 ID입니다.' });
+    const app = await dbGet('SELECT id, status FROM schedule_guests WHERE id = ? AND schedule_id = ?', [guestId, s.id]);
+    if (!app) return res.status(404).json({ error: '참여 신청을 찾을 수 없습니다.' });
+    if (app.status === 'pending') {
+      return res.status(409).json({ error: '아직 확정하지 않은 신청이에요. 신청 목록에서 거절해 주세요.' });
+    }
+    if (s.is_started === 1) return res.status(409).json({ error: '이미 시작했거나 지난 일정입니다.' });
+
+    // 그사이 본인이 취소했거나 다른 운영진이 먼저 취소했으면 바뀌는 줄이 없다
+    const { changes } = await dbRun(
+      `UPDATE schedule_guests SET status = 'rejected', decided_by = ?,
+                                  removed_at = (now() AT TIME ZONE 'UTC'), updated_at = (now() AT TIME ZONE 'UTC')
+       WHERE id = ? AND status = 'approved'`,
+      [req.user.id, app.id]
+    );
+    if (changes === 0) return res.status(409).json({ error: '이미 취소된 게스트예요.' });
+    return res.json({ message: '게스트 확정을 취소했어요.', application: await getApplication(app.id) });
   });
 
   function getApplication(id) {

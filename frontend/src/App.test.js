@@ -394,6 +394,15 @@ describe('동호회 급구: 게스트 모집 목록과 참여 신청 (급구 2�
     expect(screen.queryByRole('button', { name: '참여 신청하기' })).not.toBeInTheDocument();
     second.unmount();
 
+    // 확정됐다가 운영진이 취소한 경우는 거절과 다르게 안내한다 (2027-01-02)
+    api.setInfo({ ...GUEST_INFO, my_application: { id: 5, status: 'rejected', message: null, removed_at: '2099-12-08 01:00:00' } });
+    const removed = renderApp('/schedules/22/guest');
+    expect(await screen.findByText('확정 취소됨')).toBeInTheDocument();
+    expect(screen.getByText(/장소로 가지 마세요/)).toBeInTheDocument();
+    expect(screen.queryByText('신청 거절')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /참여 신청하기|참여 취소/ })).not.toBeInTheDocument();
+    removed.unmount();
+
     api.setInfo({ ...GUEST_INFO, is_member: true });
     const third = renderApp('/schedules/22/guest');
     expect(await screen.findByText('이 동호회 회원이에요. 동호회 일정에서 참석 투표를 해 주세요.')).toBeInTheDocument();
@@ -3001,7 +3010,7 @@ describe('동호회 급구 3차: 운영진 화면과 내 일정', () => {
     guest: { slots: 3, approved: 1, pending: 2, open: true },
     is_closed: false, close_reason: null, can_vote: true, can_attend: true, created_by: { id: 1, nickname: '민수' },
   };
-  const GS_ATTENDEES = { attend: [{ user_id: 1, nickname: '민수' }], maybe: [], absent: [], guests: [{ user_id: 21, nickname: '게스트지호' }] };
+  const GS_ATTENDEES = { attend: [{ user_id: 1, nickname: '민수' }], maybe: [], absent: [], guests: [{ guest_id: 100, user_id: 21, nickname: '게스트지호' }] };
   const APPS = [
     { id: 101, status: 'pending', message: '복식 가능해요', created_at: '2026-12-20 01:00:00', user: { id: 22, nickname: '하늘', profile_image: null } },
     { id: 102, status: 'pending', message: null, created_at: '2026-12-20 02:00:00', user: { id: 23, nickname: '바다', profile_image: null } },
@@ -3096,6 +3105,54 @@ describe('동호회 급구 3차: 운영진 화면과 내 일정', () => {
     fireEvent.click(within(sheet).getByRole('button', { name: '하늘 승인' }));
     expect(await within(sheet).findByRole('alert')).toHaveTextContent('인원을 늘린 뒤 승인해 주세요');
     await waitFor(() => expect(axios.get.mock.calls.filter(([u]) => u.includes('guest-applications')).length).toBe(before + 1));
+  });
+
+  test('운영진: 확정된 게스트를 확인창을 거쳐 취소하면 DELETE 후 일정을 다시 받는다', async () => {
+    const api = mockGets();
+    const sheet = await openSheet();
+    const section = await within(sheet).findByTestId('guest-section');
+
+    window.confirm.mockReturnValueOnce(false);
+    fireEvent.click(within(section).getByRole('button', { name: '게스트지호 확정 취소' }));
+    expect(axios.delete).not.toHaveBeenCalled();
+
+    axios.delete.mockResolvedValueOnce({ data: { message: '게스트 확정을 취소했어요.' } });
+    api.setDetail({ ...GS, guest: { slots: 3, approved: 0, pending: 2, open: true }, attendees: { ...GS_ATTENDEES, guests: [] } });
+    fireEvent.click(within(section).getByRole('button', { name: '게스트지호 확정 취소' }));
+    await waitFor(() =>
+      expect(axios.delete).toHaveBeenCalledWith('http://localhost:5001/api/schedules/31/guest-applications/100', AUTH)
+    );
+    expect(await within(section).findByText('아직 확정된 게스트가 없어요.')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('게스트 확정을 취소했어요.');
+  });
+
+  test('운영진: 게스트 취소가 실패하면 칸 안에 안내하고, 이미 취소된 게스트(409)면 알리고 명단을 새로 받는다', async () => {
+    const api = mockGets();
+    const sheet = await openSheet();
+    const section = await within(sheet).findByTestId('guest-section');
+    axios.delete.mockRejectedValueOnce({ response: { status: 500, data: { error: '서버 오류' } } });
+    fireEvent.click(within(section).getByRole('button', { name: '게스트지호 확정 취소' }));
+    expect(await within(section).findByRole('alert')).toBeInTheDocument();
+    expect(within(section).getByRole('list', { name: '게스트 목록' })).toHaveTextContent('게스트지호');
+
+    axios.delete.mockRejectedValueOnce({ response: { status: 409, data: { error: '이미 취소된 게스트예요.' } } });
+    api.setDetail({ ...GS, guest: { slots: 3, approved: 0, pending: 2, open: true }, attendees: { ...GS_ATTENDEES, guests: [] } });
+    fireEvent.click(within(section).getByRole('button', { name: '게스트지호 확정 취소' }));
+    expect(await within(section).findByText('아직 확정된 게스트가 없어요.')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('이미 취소된 게스트예요.');
+  });
+
+  test('일반 회원과 지난 일정에는 게스트 확정 취소 버튼이 없다', async () => {
+    mockGets({ canManage: false, schedule: { ...GS, my_response: 'attend' } });
+    let sheet = await openSheet();
+    expect(await within(sheet).findByRole('list', { name: '게스트 목록' })).toHaveTextContent('게스트지호');
+    expect(within(sheet).queryByRole('button', { name: /확정 취소/ })).not.toBeInTheDocument();
+    cleanup();
+
+    mockGets({ schedule: { ...GS, close_reason: 'started', is_closed: true, can_vote: false, can_attend: false } });
+    sheet = await openSheet();
+    expect(await within(sheet).findByRole('list', { name: '게스트 목록' })).toHaveTextContent('게스트지호');
+    expect(within(sheet).queryByRole('button', { name: /확정 취소/ })).not.toBeInTheDocument();
   });
 
   test('일반 회원: 투표 전에는 게스트 명단을 감추고, 신청 목록·승인 버튼은 없다', async () => {
@@ -3417,6 +3474,34 @@ describe('동호회 급구 3차: 운영진 화면과 내 일정', () => {
     const memberCard = screen.getByRole('link', { name: /토요 정기 운동/ });
     expect(memberCard).toHaveAttribute('href', '/clubs/1');
     expect(memberCard).not.toHaveTextContent('게스트');
+  });
+
+  test('내 일정: 운영진이 게스트 확정을 취소한 일정은 취소 표시로 남고, 마이페이지의 일정 수에는 세지 않는다', async () => {
+    const base = { end_at: null, fee: 0, capacity: 20, attend_count: 3, venue: null };
+    axios.get.mockImplementation((url) => {
+      if (url.endsWith('/api/auth/me')) return Promise.resolve({ data: { user: ME } });
+      if (url.endsWith('/api/users/me/schedules')) {
+        return Promise.resolve({
+          data: {
+            schedules: [
+              { ...base, id: 1, title: '토요 정기 운동', start_at: '2099-11-21 09:00:00', my_response: 'attend', is_guest: false, guest_removed: false, club: { id: 1, name: '잠실 셔틀콕즈', sport: '배드민턴' } },
+              { ...base, id: 31, title: '토요 복식 급구', start_at: '2099-11-22 09:00:00', my_response: null, is_guest: true, guest_removed: true, club: { id: 3, name: '반포 3on3', sport: '농구' } },
+            ],
+          },
+        });
+      }
+      return Promise.resolve({ data: [] });
+    });
+    const first = renderApp('/my/schedules');
+    const card = await screen.findByRole('link', { name: /토요 복식 급구.*확정 취소됨/ });
+    expect(card).toHaveAttribute('href', '/schedules/31/guest');
+    expect(card).toHaveTextContent('게스트 확정 취소됨');
+    expect(screen.getByRole('link', { name: /토요 정기 운동/ })).not.toHaveTextContent('취소');
+    first.unmount();
+
+    renderApp('/my');
+    expect(await screen.findByRole('link', { name: /토요 복식 급구/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /다가오는 내 일정/ })).toHaveTextContent('다가오는 내 일정 1');
   });
 });
 

@@ -43,6 +43,12 @@ export async function decideGuestApplication(scheduleId, guestId, status) {
   return res.data;
 }
 
+/** 확정한 게스트 취소 (회장·일정 관리 운영진, 시작 전). guestId: 일정 상세 attendees.guests 의 guest_id → { message, application } */
+export async function removeGuest(scheduleId, guestId) {
+  const res = await axios.delete(`${API_BASE}/api/schedules/${scheduleId}/guest-applications/${guestId}`, auth());
+  return res.data;
+}
+
 /**
  * 그 날짜 일정만 '게스트 필요' 켜기·끄기 (회장·일정 관리 운영진, 2026-12-21)
  * slots: 게스트 인원(1~99) 또는 null(끄기) → { message, schedule }

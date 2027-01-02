@@ -1,5 +1,6 @@
 import { AlarmClock, Pencil, Repeat, Trash2, UserPlus, Users, Wallet } from 'lucide-react';
 import Avatar from './Avatar';
+import ConfirmedGuests from './ConfirmedGuests';
 import GuestApplications from './GuestApplications';
 import GuestNeedToggle from './GuestNeedToggle';
 import Badge from './Badge';
@@ -28,6 +29,7 @@ function InfoLine({ icon, children }) {
  * 일정 상세 + 투표 + 참석자 명단 (BottomSheet 안에 들어가는 내용)
  * '게스트 필요'(비회원 게스트, 예전 이름 급구) 중이거나 확정된 게스트가 있으면 게스트 칸을 보여 주고,
  * 운영진(canManage)에게는 승인 대기 신청의 승인·거절을 보여 준다. 처리 후 onGuestChanged(message) 를 부른다.
+ * 확정된 게스트는 운영진이 시작 전에 이름 옆 X 로 취소할 수 있다(2027-01-02).
  * 운영진에게는 시작 전 일정마다 게스트 칸이 보이고, 여기서 그 날짜만 '게스트 필요'를 켜고 끈다(2026-12-21).
  * 반복으로 만든 일정이면 반복 규칙을 한 줄로 보여 주고, 운영진에게는 '반복 그만하기'(onStopRepeat)를 보여 준다.
  */
@@ -227,14 +229,14 @@ export default function ScheduleSheet({
             (guestList.length === 0 ? (
               <p className="mt-2 text-xs text-gray-400">아직 확정된 게스트가 없어요.</p>
             ) : (
-              <ul className="mt-3 flex flex-wrap gap-2" aria-label="게스트 목록">
-                {guestList.map((p) => (
-                  <li key={p.user_id} className="flex items-center gap-1.5 pl-1 pr-3 py-1 rounded-full bg-orange-50">
-                    <Avatar src={p.profile_image} name={p.nickname} size="w-7 h-7 text-xs" />
-                    <span className="text-sm font-bold text-orange-600">{p.nickname}</span>
-                  </li>
-                ))}
-              </ul>
+              <ConfirmedGuests
+                key={`guests-${s.id}`}
+                scheduleId={s.id}
+                guests={guestList}
+                canRemove={canToggleGuest}
+                onChanged={onGuestChanged}
+                onAuthError={onAuthError}
+              />
             ))}
           {canToggleGuest && <GuestNeedToggle key={`need-${s.id}-${guest.slots}`} schedule={s} onSaved={onGuestChanged} onAuthError={onAuthError} />}
           {canManage && hasGuestInfo && (

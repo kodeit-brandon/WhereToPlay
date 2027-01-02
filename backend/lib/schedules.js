@@ -122,9 +122,9 @@ function createScheduleHelpers({ dbGet, dbAll }) {
       people
         .filter((p) => p.response === resp)
         .map((p) => ({ user_id: p.user_id, nickname: p.nickname, profile_image: p.profile_image, comment: p.comment }));
-    // 급구로 참여가 확정된 비회원 (닉네임만, 신청 한마디는 운영진 목록에서만 본다)
+    // 급구로 참여가 확정된 비회원 (닉네임만, 신청 한마디는 운영진 목록에서만 본다). guest_id: 확정 취소에 쓰는 신청 ID
     const guests = await dbAll(
-      `SELECT g.user_id, u.nickname, u.profile_image
+      `SELECT g.id AS guest_id, g.user_id, u.nickname, u.profile_image
        FROM schedule_guests g JOIN users u ON u.id = g.user_id
        WHERE g.schedule_id = ? AND g.status = 'approved' ORDER BY g.updated_at, g.id`,
       [scheduleId]

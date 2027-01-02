@@ -659,7 +659,9 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth })
    * GET /api/users/me/schedules?responses=attend[,maybe]  (인증 필요)
    * 내가 승인된 회원인 모든 동호회의 '예정된' 일정 중 내가 참석(기본)으로 투표한 일정, 날짜 오름차순
    * responses 에 attend 가 있으면 급구로 참여가 확정된 다른 동호회의 일정도 넣는다 (is_guest: true, my_response: 'attend').
-   * 200 → { schedules: [{ id, title, start_at, end_at, fee, capacity, attend_count, my_response, is_guest,
+   * 확정됐다가 운영진이 취소한 일정도 시작 전까지 넣는다 (is_guest: true, guest_removed: true, my_response: null).
+   * 앱 알림이 아직 없어서, 그냥 빼면 취소된 줄 모르고 장소로 갈 수 있다 (2027-01-02).
+   * 200 → { schedules: [{ id, title, start_at, end_at, fee, capacity, attend_count, my_response, is_guest, guest_removed,
    *                       club: { id, name, sport }, venue: { id, name, address } }] }
    */
   router.get('/users/me/schedules', authMiddleware, async (req, res) => {
@@ -694,12 +696,14 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth })
       [req.user.id, ...responses]
     );
 
-    // 급구로 확정된 일정 (2026-12-20 급구 3차). 회원 투표로 이미 들어간 일정은 빼서 두 번 나오지 않게 한다
+    // 급구로 확정된 일정 (2026-12-20 급구 3차). 회원 투표로 이미 들어간 일정은 빼서 두 번 나오지 않게 한다.
+    // 확정이 취소된 일정은, 그 뒤 회원이 되어 투표했다면(불참·미정도) 본인이 정한 것이므로 넣지 않는다
     let guestRows = [];
     if (responses.includes('attend')) {
       guestRows = await dbAll(
         `SELECT s.id, s.title, s.start_at, s.end_at, s.fee, s.capacity,
-                'attend' AS my_response,
+                CASE WHEN g.status = 'approved' THEN 'attend' END AS my_response,
+                (g.status = 'rejected') AS guest_removed,
                 c.id AS club_id, c.name AS club_name,
                 v.id AS venue_id, v.name AS venue_name, v.address AS venue_address,
                 cv.sport AS sport,
@@ -709,7 +713,10 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth })
          JOIN clubs c ON c.id = s.club_id
          JOIN venues cv ON cv.id = c.venue_id
          LEFT JOIN venues v ON v.id = s.venue_id
-         WHERE g.user_id = ? AND g.status = 'approved'
+         WHERE g.user_id = ?
+           AND (g.status = 'approved'
+                OR (g.status = 'rejected' AND g.removed_at IS NOT NULL
+                    AND NOT EXISTS (SELECT 1 FROM rsvps mr WHERE mr.schedule_id = s.id AND mr.user_id = g.user_id)))
            AND s.start_at >= LOCALTIMESTAMP(0)
          ORDER BY s.start_at ASC, s.id ASC
          LIMIT 100`,
@@ -718,7 +725,7 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth })
     }
     const memberIds = new Set(rows.map((r) => r.id));
     const merged = [
-      ...rows.map((r) => ({ ...r, is_guest: false })),
+      ...rows.map((r) => ({ ...r, is_guest: false, guest_removed: false })),
       ...guestRows.filter((r) => !memberIds.has(r.id)).map((r) => ({ ...r, is_guest: true })),
     ]
       .sort((a, b) => (a.start_at < b.start_at ? -1 : a.start_at > b.start_at ? 1 : a.id - b.id))
@@ -735,6 +742,7 @@ function createSchedulesRouter({ dbGet, dbAll, dbRun, dbTransaction, clubAuth })
         attend_count: r.attend_count,
         my_response: r.my_response,
         is_guest: r.is_guest,
+        guest_removed: r.guest_removed,
         club: { id: r.club_id, name: r.club_name, sport: r.sport },
         venue: r.venue_id ? { id: r.venue_id, name: r.venue_name, address: r.venue_address } : null,
       })),

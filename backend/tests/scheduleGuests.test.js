@@ -6,6 +6,7 @@
  *   DELETE /api/schedules/:id/guest-applications/me
  *   GET    /api/schedules/:id/guest-applications
  *   PUT    /api/schedules/:id/guest-applications/:guestId
+ *   DELETE /api/schedules/:id/guest-applications/:guestId (2027-01-02)
  *   GET    /api/users/me/schedules 에 확정된 급구 일정 (2026-12-20, 3차)
  *
  * 동호회 1(잠실 셔틀콕즈): 회장 민수, 부회장 현우, 총무 서연(일정 관리만), 일반 회원 유나, 가입 대기 지영.
@@ -45,6 +46,8 @@ const listApps = (id, userId, status) =>
   as(request(app).get(`/api/schedules/${id}/guest-applications${status ? `?status=${status}` : ''}`), userId);
 const decide = (id, guestId, status, userId = USERS.minsu) =>
   as(request(app).put(`/api/schedules/${id}/guest-applications/${guestId}`).send({ status }), userId);
+const removeGuest = (id, guestId, userId = USERS.minsu) =>
+  as(request(app).delete(`/api/schedules/${id}/guest-applications/${guestId}`), userId);
 const rsvp = (id, response, userId) => as(request(app).post(`/api/schedules/${id}/rsvp`).send({ response }), userId);
 
 let seq = 0;
@@ -600,6 +603,120 @@ describe('내 일정에 확정된 급구 (3차)', () => {
     const items = res.body.schedules.filter((s) => s.id === id);
     expect(items).toHaveLength(1);
     expect(items[0].is_guest).toBe(false);
+  });
+});
+
+describe('운영진이 확정한 게스트 취소 (2027-01-02)', () => {
+  const mine = (userId) => as(request(app).get('/api/users/me/schedules'), userId);
+
+  /** 동현이 확정된 게스트인 일정을 만들고 { id, guestId } 를 돌려준다 */
+  async function withGuest(options) {
+    const id = await newGuestSchedule({ guestSlots: 1, days: 12, ...options });
+    expect((await apply(id, { message: '복식 가능' }, USERS.donghyun)).status).toBe(201);
+    const row = await guestRow(id, USERS.donghyun);
+    expect((await decide(id, row.id, 'approved')).status).toBe(200);
+    return { id, guestId: row.id };
+  }
+
+  test('회장·일정 관리 권한만 취소할 수 있다. 권한이 없으면 403이고 확정은 그대로', async () => {
+    const { id, guestId } = await withGuest();
+    expect((await removeGuest(id, guestId, null)).status).toBe(401);
+    for (const u of [USERS.yuna, USERS.donghyun, USERS.admin]) {
+      expect((await removeGuest(id, guestId, u)).status).toBe(403);
+    }
+    expect((await guestRow(id, USERS.donghyun)).status).toBe('approved');
+
+    const res = await removeGuest(id, guestId, USERS.seoyeon);
+    expect(res.status).toBe(200);
+    expect(res.body.application).toMatchObject({ id: guestId, status: 'rejected', user: { id: USERS.donghyun } });
+    expect((await guestRow(id, USERS.donghyun)).decided_by).toBe(USERS.seoyeon);
+  });
+
+  test('취소하면 자리가 다시 나고 명단에서 빠진다. 취소된 사람은 다시 신청할 수 없고 다른 사람은 할 수 있다', async () => {
+    const { id, guestId } = await withGuest();
+    const before = (await detail(id, USERS.minsu)).body.schedule;
+    expect(before.guest).toMatchObject({ approved: 1, open: false });
+    expect(before.attendees.guests).toMatchObject([{ guest_id: guestId, user_id: USERS.donghyun }]);
+
+    expect((await removeGuest(id, guestId)).status).toBe(200);
+    const after = (await detail(id, USERS.minsu)).body.schedule;
+    expect(after.guest).toMatchObject({ approved: 0, open: true });
+    expect(after.attendees.guests).toEqual([]);
+
+    const again = await apply(id, {}, USERS.donghyun);
+    expect(again.status).toBe(409);
+    expect(again.body.error).toContain('확정을 취소');
+    expect((await apply(id, {}, USERS.admin)).status).toBe(201);
+  });
+
+  test('게스트 안내의 내 신청에 removed_at 이 있고, 그냥 거절된 신청에는 없다', async () => {
+    const { id, guestId } = await withGuest({ guestSlots: 2 });
+    expect((await guestInfo(id, USERS.donghyun)).body.my_application.removed_at).toBeNull();
+    await removeGuest(id, guestId);
+    const removed = (await guestInfo(id, USERS.donghyun)).body.my_application;
+    expect(removed.status).toBe('rejected');
+    expect(removed.removed_at).toBeTruthy();
+
+    expect((await apply(id, {}, USERS.admin)).status).toBe(201);
+    const other = await guestRow(id, USERS.admin);
+    expect((await decide(id, other.id, 'rejected')).status).toBe(200);
+    expect((await guestInfo(id, USERS.admin)).body.my_application).toMatchObject({ status: 'rejected', removed_at: null });
+  });
+
+  test("내 일정에는 시작 전까지 guest_removed=true 로 남는다 (참석으로 세지 않는다)", async () => {
+    const { id, guestId } = await withGuest();
+    expect((await mine(USERS.donghyun)).body.schedules.find((s) => s.id === id)).toMatchObject({
+      is_guest: true,
+      guest_removed: false,
+      my_response: 'attend',
+    });
+    await removeGuest(id, guestId);
+    expect((await mine(USERS.donghyun)).body.schedules.find((s) => s.id === id)).toMatchObject({
+      is_guest: true,
+      guest_removed: true,
+      my_response: null,
+    });
+    // 지난 일정이면 빠진다
+    await dbRun('UPDATE schedules SET start_at = ? WHERE id = ?', [`${localAfter(-1)}:00`, id]);
+    expect((await mine(USERS.donghyun)).body.schedules.some((s) => s.id === id)).toBe(false);
+  });
+
+  test('취소된 뒤 회원이 되어 투표하면 내 일정에 취소 표시가 남지 않는다', async () => {
+    const { id, guestId } = await withGuest();
+    await removeGuest(id, guestId);
+    await dbRun("INSERT INTO club_members (club_id, user_id, role, status) VALUES (1, ?, 'member', 'approved')", [USERS.donghyun]);
+    try {
+      expect((await rsvp(id, 'absent', USERS.donghyun)).status).toBe(200);
+      expect((await mine(USERS.donghyun)).body.schedules.some((s) => s.id === id)).toBe(false);
+      expect((await rsvp(id, 'attend', USERS.donghyun)).status).toBe(200);
+      const items = (await mine(USERS.donghyun)).body.schedules.filter((s) => s.id === id);
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({ is_guest: false, guest_removed: false, my_response: 'attend' });
+    } finally {
+      await dbRun('DELETE FROM club_members WHERE club_id = 1 AND user_id = ?', [USERS.donghyun]);
+    }
+  });
+
+  test('승인 대기·이미 취소한 신청·지난 일정은 409, 잘못된 ID 400, 다른 일정의 신청 404', async () => {
+    const { id, guestId } = await withGuest({ guestSlots: 2 });
+    expect((await apply(id, {}, USERS.admin)).status).toBe(201);
+    const waiting = await guestRow(id, USERS.admin);
+    expect((await removeGuest(id, waiting.id)).status).toBe(409);
+    expect((await guestRow(id, USERS.admin)).status).toBe('pending');
+
+    expect((await removeGuest(id, 'abc')).status).toBe(400);
+    const otherId = await newGuestSchedule();
+    expect((await removeGuest(otherId, guestId)).status).toBe(404);
+
+    // 본인이 먼저 취소했으면 'cancelled' 그대로 (거절로 바뀌지 않아 다시 신청할 수 있다)
+    expect((await cancel(id, USERS.donghyun)).status).toBe(200);
+    expect((await removeGuest(id, guestId)).status).toBe(409);
+    expect((await guestRow(id, USERS.donghyun)).status).toBe('cancelled');
+
+    const pastId = await insertRaw({ startOffsetDays: -1 });
+    await dbRun("INSERT INTO schedule_guests (schedule_id, user_id, status) VALUES (?, ?, 'approved')", [pastId, USERS.donghyun]);
+    expect((await removeGuest(pastId, (await guestRow(pastId, USERS.donghyun)).id)).status).toBe(409);
+    expect((await guestRow(pastId, USERS.donghyun)).status).toBe('approved');
   });
 });
 
